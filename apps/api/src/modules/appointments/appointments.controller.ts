@@ -1,5 +1,5 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
-import { IsBoolean, IsEnum, IsOptional, IsString } from 'class-validator';
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { BookingSource, PaymentMethod, RoleCode } from '@prisma/client';
 import { AppointmentsService } from './appointments.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -39,6 +39,21 @@ class StaffBookingDto {
   @IsOptional()
   @IsBoolean()
   markPaid?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discountAmount?: number;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+class CancelAppointmentDto {
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }
 
 class PublicOnlineBookingDto {
@@ -58,6 +73,11 @@ export class AppointmentsController {
     private readonly appointmentsService: AppointmentsService,
     private readonly prisma: PrismaService,
   ) {}
+
+  @Get('public/lookup')
+  lookupPublicBooking(@Query('query') query: string) {
+    return this.appointmentsService.lookupPublicBooking(query);
+  }
 
   @Post('public/book')
   bookOnline(@Body() dto: PublicOnlineBookingDto) {
@@ -81,6 +101,18 @@ export class AppointmentsController {
       createdByUserId: user.userId,
       actor: user,
     });
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
+  @Post(':id/cancel')
+  async cancelBooking(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: CancelAppointmentDto,
+  ) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.appointmentsService.cancelBooking(tenantId, id, user, dto.reason);
   }
 }
 

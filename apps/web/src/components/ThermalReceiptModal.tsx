@@ -2,7 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Printer, X } from 'lucide-react';
+import { Printer, Usb, X } from 'lucide-react';
+
+export interface ReceiptPrinterConfig {
+  name: string;
+  paperWidthMm: number;
+  bridgeUrl: string;
+  connectionType: string;
+}
 
 export interface ReceiptPayload {
   receiptNumber: string;
@@ -31,8 +38,11 @@ export interface ReceiptPayload {
   clinicServiceFee: number;
   discountAmount: number;
   totalPayable: number;
+  paidAmount?: number;
+  balanceDue?: number;
   paymentStatus: string;
   paymentMethod: string;
+  printer?: ReceiptPrinterConfig | null;
 }
 
 interface Props {
@@ -40,10 +50,96 @@ interface Props {
   onClose: () => void;
 }
 
+function escapeHtml(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildEscPosBase64(receipt: ReceiptPayload): string {
+  const bytes: number[] = [];
+  const pushText = (text: string) => {
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      bytes.push(code < 128 ? code : 63);
+    }
+  };
+  const line = (text = '') => {
+    pushText(`${text}\n`);
+  };
+  const align = (mode: 0 | 1 | 2) => bytes.push(0x1b, 0x61, mode);
+  const bold = (on: boolean) => bytes.push(0x1b, 0x45, on ? 1 : 0);
+
+  const isChit = receipt.type === 'CHANNELING_CHIT';
+  const width = receipt.printer?.paperWidthMm === 58 ? 32 : 42;
+  const sep = '-'.repeat(width);
+
+  bytes.push(0x1b, 0x40); // ESC @ init
+  align(1);
+  bold(true);
+  line(receipt.clinicName);
+  bold(false);
+  line(receipt.branchName);
+  if (receipt.clinicPhone) line(`Tel: ${receipt.clinicPhone}`);
+  line(sep);
+  bold(true);
+  line(isChit ? 'PATIENT CHANNELING CHIT' : 'PAYMENT RECEIPT');
+  if (receipt.isDuplicate) line(`*** DUPLICATE COPY #${receipt.printCount} ***`);
+  bold(false);
+  line(sep);
+
+  align(0);
+  line(`Receipt : ${receipt.receiptNumber}`);
+  line(`Chit Ref: ${receipt.channelChitNumber}`);
+  line(`Doctor  : ${receipt.doctorName}`);
+  line(`Patient : ${receipt.patientName}`);
+  line(`Mobile  : ${receipt.patientMobile}`);
+  if (isChit) {
+    align(1);
+    line(sep);
+    bold(true);
+    line(`QUEUE #${receipt.queueNumber ?? '-'}`);
+    bold(false);
+    line(`QR Token: ${receipt.qrToken}`);
+    align(0);
+  }
+  line(sep);
+  line(`Doctor Fee   : ${receipt.currency} ${receipt.doctorFee.toLocaleString()}`);
+  line(`Clinic Charge: ${receipt.currency} ${receipt.clinicServiceFee.toLocaleString()}`);
+  if (receipt.discountAmount > 0) {
+    line(`Discount     : -${receipt.currency} ${receipt.discountAmount.toLocaleString()}`);
+  }
+  bold(true);
+  line(`TOTAL        : ${receipt.currency} ${receipt.totalPayable.toLocaleString()}`);
+  bold(false);
+  if ((receipt.balanceDue ?? 0) > 0) {
+    line(`Paid         : ${receipt.currency} ${(receipt.paidAmount ?? 0).toLocaleString()}`);
+    line(`Balance Due  : ${receipt.currency} ${(receipt.balanceDue ?? 0).toLocaleString()}`);
+  }
+  line(`Status       : ${receipt.paymentStatus} (${receipt.paymentMethod})`);
+  line(sep);
+  align(1);
+  if (receipt.receiptFooter) line(receipt.receiptFooter);
+  line('\n\n\n');
+  bytes.push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0 partial cut
+
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
 export function ThermalReceiptModal({ receipt, onClose }: Props) {
   const [qrSvg, setQrSvg] = useState<string>('');
+  const [bridgeMsg, setBridgeMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [sendingBridge, setSendingBridge] = useState(false);
 
   useEffect(() => {
+    setBridgeMsg(null);
     if (!receipt) return;
     QRCode.toString(receipt.qrToken, {
       type: 'svg',
@@ -57,6 +153,10 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
   if (!receipt) return null;
 
   const isChit = receipt.type === 'CHANNELING_CHIT';
+  const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
+  const bridgeUrl = (receipt.printer?.bridgeUrl || 'http://localhost:9100').replace(/\/+$/, '');
+  const balanceDue = receipt.balanceDue ?? 0;
+  const paidAmount = receipt.paidAmount ?? 0;
   const etaFormatted = receipt.estimatedTime
     ? new Date(receipt.estimatedTime).toLocaleTimeString([], {
         hour: '2-digit',
@@ -65,6 +165,40 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
     : 'TBA';
   const dateFormatted = new Date(receipt.sessionDate).toLocaleDateString();
   const printedAtFormatted = new Date(receipt.printedAt).toLocaleString();
+
+  async function handleDirectEscPos() {
+    if (!receipt) return;
+    setSendingBridge(true);
+    setBridgeMsg(null);
+    try {
+      const res = await fetch(`${bridgeUrl}/print`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          printerName: receipt.printer?.name || `Thermal ${paperWidthMm}mm`,
+          paperWidthMm,
+          connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
+          rawEscPosBase64: buildEscPosBase64(receipt),
+          qrToken: receipt.qrToken,
+          receiptNumber: receipt.receiptNumber,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Bridge responded ${res.status}`);
+      }
+      setBridgeMsg({
+        type: 'ok',
+        text: `Sent to ${receipt.printer?.name || 'ESC/POS bridge'} (${bridgeUrl}).`,
+      });
+    } catch {
+      setBridgeMsg({
+        type: 'err',
+        text: `Print bridge not reachable at ${bridgeUrl}. Use Browser Print instead.`,
+      });
+    } finally {
+      setSendingBridge(false);
+    }
+  }
 
   function handlePrint80mm() {
     if (!receipt) return;
@@ -75,16 +209,16 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${receipt.receiptNumber}</title>
+  <title>${escapeHtml(receipt.receiptNumber)}</title>
   <style>
-    @page { size: 80mm auto; margin: 0; }
+    @page { size: ${paperWidthMm}mm auto; margin: 0; }
     * { box-sizing: border-box; }
     body {
-      width: 80mm;
+      width: ${paperWidthMm}mm;
       margin: 0;
       padding: 4mm;
       font-family: 'Courier New', Courier, monospace;
-      font-size: 12px;
+      font-size: ${paperWidthMm === 58 ? '10px' : '12px'};
       color: #000;
       background: #fff;
     }
@@ -114,10 +248,10 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
 </head>
 <body>
   <div class="center">
-    <div class="title">${receipt.clinicName}</div>
-    <div class="small">${receipt.branchName}</div>
-    ${receipt.clinicAddress ? `<div class="small">${receipt.clinicAddress}</div>` : ''}
-    ${receipt.clinicPhone ? `<div class="small">Tel: ${receipt.clinicPhone}</div>` : ''}
+    <div class="title">${escapeHtml(receipt.clinicName)}</div>
+    <div class="small">${escapeHtml(receipt.branchName)}</div>
+    ${receipt.clinicAddress ? `<div class="small">${escapeHtml(receipt.clinicAddress)}</div>` : ''}
+    ${receipt.clinicPhone ? `<div class="small">Tel: ${escapeHtml(receipt.clinicPhone)}</div>` : ''}
   </div>
 
   <div class="divider"></div>
@@ -129,51 +263,57 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
   }
   <div class="divider"></div>
 
-  <div class="row"><span>Receipt No:</span><span class="bold">${receipt.receiptNumber}</span></div>
-  <div class="row"><span>Chit Ref:</span><span>${receipt.channelChitNumber}</span></div>
-  <div class="row"><span>Date:</span><span>${dateFormatted}</span></div>
-  <div class="row"><span>Doctor:</span><span class="bold">${receipt.doctorName}</span></div>
-  <div class="row"><span>Session:</span><span>${receipt.sessionLabel}</span></div>
+  <div class="row"><span>Receipt No:</span><span class="bold">${escapeHtml(receipt.receiptNumber)}</span></div>
+  <div class="row"><span>Chit Ref:</span><span>${escapeHtml(receipt.channelChitNumber)}</span></div>
+  <div class="row"><span>Date:</span><span>${escapeHtml(dateFormatted)}</span></div>
+  <div class="row"><span>Doctor:</span><span class="bold">${escapeHtml(receipt.doctorName)}</span></div>
+  <div class="row"><span>Session:</span><span>${escapeHtml(receipt.sessionLabel)}</span></div>
 
   <div class="divider"></div>
-  <div class="row"><span>Patient:</span><span class="bold">${receipt.patientName}</span></div>
-  <div class="row"><span>Patient ID:</span><span>${receipt.patientCode}</span></div>
-  <div class="row"><span>Mobile:</span><span>${receipt.patientMobile}</span></div>
+  <div class="row"><span>Patient:</span><span class="bold">${escapeHtml(receipt.patientName)}</span></div>
+  <div class="row"><span>Patient ID:</span><span>${escapeHtml(receipt.patientCode)}</span></div>
+  <div class="row"><span>Mobile:</span><span>${escapeHtml(receipt.patientMobile)}</span></div>
 
   ${
     isChit
       ? `<div class="queue-box">
           <div class="small bold">QUEUE NUMBER</div>
           <div class="queue-num">#${receipt.queueNumber ?? '-'}</div>
-          <div class="small">Approx. ETA: ${etaFormatted}</div>
+          <div class="small">Approx. ETA: ${escapeHtml(etaFormatted)}</div>
         </div>`
       : ''
   }
 
   <div class="divider"></div>
-  <div class="row"><span>Doctor Fee:</span><span>${receipt.currency} ${receipt.doctorFee.toLocaleString()}</span></div>
-  <div class="row"><span>Clinic Charge:</span><span>${receipt.currency} ${receipt.clinicServiceFee.toLocaleString()}</span></div>
+  <div class="row"><span>Doctor Fee:</span><span>${escapeHtml(receipt.currency)} ${receipt.doctorFee.toLocaleString()}</span></div>
+  <div class="row"><span>Clinic Charge:</span><span>${escapeHtml(receipt.currency)} ${receipt.clinicServiceFee.toLocaleString()}</span></div>
   ${
     receipt.discountAmount > 0
-      ? `<div class="row"><span>Discount:</span><span>-${receipt.currency} ${receipt.discountAmount.toLocaleString()}</span></div>`
+      ? `<div class="row"><span>Discount:</span><span>-${escapeHtml(receipt.currency)} ${receipt.discountAmount.toLocaleString()}</span></div>`
       : ''
   }
   <div class="divider"></div>
-  <div class="row bold"><span>TOTAL PAYABLE:</span><span>${receipt.currency} ${receipt.totalPayable.toLocaleString()}</span></div>
-  <div class="row"><span>Payment:</span><span>${receipt.paymentStatus} (${receipt.paymentMethod})</span></div>
+  <div class="row bold"><span>TOTAL PAYABLE:</span><span>${escapeHtml(receipt.currency)} ${receipt.totalPayable.toLocaleString()}</span></div>
+  ${
+    balanceDue > 0
+      ? `<div class="row"><span>Paid:</span><span>${escapeHtml(receipt.currency)} ${paidAmount.toLocaleString()}</span></div>
+         <div class="row bold"><span>BALANCE DUE:</span><span>${escapeHtml(receipt.currency)} ${balanceDue.toLocaleString()}</span></div>`
+      : ''
+  }
+  <div class="row"><span>Payment:</span><span>${escapeHtml(receipt.paymentStatus)} (${escapeHtml(receipt.paymentMethod)})</span></div>
 
   ${
     isChit && qrSvg
       ? `<div class="divider"></div>
          <div class="center small bold">SCAN AT RECEPTION ON ARRIVAL</div>
          <div class="qr">${qrSvg}</div>
-         <div class="center small bold">${receipt.qrToken}</div>`
+         <div class="center small bold">${escapeHtml(receipt.qrToken)}</div>`
       : ''
   }
 
   <div class="divider"></div>
-  <div class="center small">${receipt.receiptFooter || ''}</div>
-  <div class="center small" style="margin-top:4px;">Printed: ${printedAtFormatted}</div>
+  <div class="center small">${escapeHtml(receipt.receiptFooter || '')}</div>
+  <div class="center small" style="margin-top:4px;">Printed: ${escapeHtml(printedAtFormatted)}</div>
 
   <script>
     window.onload = function() {
@@ -195,10 +335,11 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              80 mm Thermal Preview — {isChit ? 'Channeling Chit' : 'Payment Receipt'}
+              {paperWidthMm} mm Thermal Preview — {isChit ? 'Channeling Chit' : 'Payment Receipt'}
             </h3>
             <p className="text-xs text-slate-500">
               {receipt.receiptNumber} {receipt.isDuplicate ? `(Duplicate #${receipt.printCount})` : '(Original)'}
+              {receipt.printer?.name ? ` · ${receipt.printer.name}` : ''}
             </p>
           </div>
           <button
@@ -279,6 +420,22 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
                 {receipt.currency} {receipt.totalPayable.toLocaleString()}
               </span>
             </div>
+            {balanceDue > 0 && (
+              <>
+                <div className="flex justify-between text-[11px]">
+                  <span>Paid:</span>
+                  <span>
+                    {receipt.currency} {paidAmount.toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex justify-between text-[11px] font-bold">
+                  <span>Balance Due:</span>
+                  <span>
+                    {receipt.currency} {balanceDue.toLocaleString()}
+                  </span>
+                </div>
+              </>
+            )}
             <div className="flex justify-between text-[11px]">
               <span>Status:</span>
               <span>
@@ -303,18 +460,39 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
           </div>
         </div>
 
-        <div className="mt-4 flex gap-2">
+        {bridgeMsg && (
+          <div
+            className={`mt-3 rounded-lg px-3 py-2 text-xs font-medium ${
+              bridgeMsg.type === 'ok'
+                ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border border-amber-200 bg-amber-50 text-amber-900'
+            }`}
+          >
+            {bridgeMsg.text}
+          </div>
+        )}
+
+        <div className="mt-4 flex flex-wrap gap-2">
           <button
             type="button"
             onClick={handlePrint80mm}
-            className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
           >
-            <Printer className="h-4 w-4" /> Print 80 mm
+            <Printer className="h-4 w-4" /> Print {paperWidthMm} mm
+          </button>
+          <button
+            type="button"
+            disabled={sendingBridge}
+            onClick={handleDirectEscPos}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50"
+            title={`Send raw ESC/POS to ${bridgeUrl}`}
+          >
+            <Usb className="h-4 w-4" /> {sendingBridge ? 'Sending...' : 'Direct ESC/POS'}
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            className="rounded-lg border border-slate-300 px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             Close
           </button>

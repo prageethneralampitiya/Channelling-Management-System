@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { io, Socket } from 'socket.io-client';
 import {
   QrCode,
+  Camera,
   UserPlus,
   CheckCircle2,
   Tv,
@@ -18,12 +19,20 @@ import {
   Printer,
   Receipt,
   Banknote,
+  Users,
+  Search,
+  ArrowUp,
+  RotateCcw,
+  UserX,
+  Ban,
 } from 'lucide-react';
 import { apiFetch, clearAuthSession, getStoredUser, WS_BASE } from '@/lib/api';
 import { ThermalReceiptModal, ReceiptPayload } from '@/components/ThermalReceiptModal';
+import { PatientDirectoryModal } from '@/components/PatientDirectoryModal';
+import { QrCameraScannerModal } from '@/components/QrCameraScannerModal';
 import { AuthGuard } from '@/components/AuthGuard';
 
-const RECEPTION_ALLOWED_ROLES = ['CLINIC_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST', 'CASHIER'];
+const RECEPTION_ALLOWED_ROLES = ['CLINIC_OWNER', 'RECEPTIONIST'];
 
 function todayIsoDate() {
   const now = new Date();
@@ -46,6 +55,13 @@ function ReceptionPortalContent() {
   const [qrInput, setQrInput] = useState('');
   const [patientName, setPatientName] = useState('');
   const [patientMobile, setPatientMobile] = useState('');
+  const [discountAmount, setDiscountAmount] = useState('');
+  const [bookingNotes, setBookingNotes] = useState('');
+  const [patientLookup, setPatientLookup] = useState('');
+  const [patientMatches, setPatientMatches] = useState<any[]>([]);
+  const [selectedPatient, setSelectedPatient] = useState<any | null>(null);
+  const [showDirectory, setShowDirectory] = useState(false);
+  const [showCameraScanner, setShowCameraScanner] = useState(false);
   const [bookingSource, setBookingSource] = useState<'WALK_IN' | 'RECEPTION'>('WALK_IN');
   const [markPaid, setMarkPaid] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'CARD' | 'BANK_TRANSFER'>('CASH');
@@ -62,6 +78,9 @@ function ReceptionPortalContent() {
   const [startTime, setStartTime] = useState('17:00');
   const [endTime, setEndTime] = useState('20:00');
   const [maxPatients, setMaxPatients] = useState('30');
+  const [sessionPaymentPolicy, setSessionPaymentPolicy] = useState<
+    'PAY_AT_RECEPTION' | 'DEPOSIT' | 'FULL_PAYMENT'
+  >('PAY_AT_RECEPTION');
   const [activatingDoctorId, setActivatingDoctorId] = useState<string | null>(null);
 
   async function loadDashboard() {
@@ -119,6 +138,7 @@ function ReceptionPortalContent() {
                 status: payload.session.status,
                 delayMinutes: payload.session.delayMinutes,
                 bookedCount: payload.session.bookedCount,
+                actualArrivalTime: payload.session.actualArrivalTime ?? s.actualArrivalTime,
               }
             : s,
         ),
@@ -130,6 +150,19 @@ function ReceptionPortalContent() {
       socketRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!patientLookup.trim() || selectedPatient) {
+      setPatientMatches([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      apiFetch<any[]>(`/patients?q=${encodeURIComponent(patientLookup.trim())}`)
+        .then(setPatientMatches)
+        .catch(() => setPatientMatches([]));
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [patientLookup, selectedPatient]);
 
   useEffect(() => {
     if (!selectedSessionId) return;
@@ -174,6 +207,7 @@ function ReceptionPortalContent() {
           sessionEndTime: endIso,
           avgConsultationMins: doctor.avgConsultationMins || 5,
           maxPatients: Number(maxPatients) || 30,
+          onlinePaymentPolicy: sessionPaymentPolicy,
         }),
       });
 
@@ -211,7 +245,11 @@ function ReceptionPortalContent() {
     }
   }
 
-  async function updateActiveSession(patch: { status?: string; delayMinutes?: number }) {
+  async function updateActiveSession(patch: {
+    status?: string;
+    delayMinutes?: number;
+    markArrived?: boolean;
+  }) {
     if (!activeSession) return;
     try {
       setError('');
@@ -219,7 +257,7 @@ function ReceptionPortalContent() {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
-      setMessage('Session updated.');
+      setMessage(patch.markArrived ? 'Doctor marked as arrived.' : 'Session updated.');
       await loadDashboard();
       await loadQueue(activeSession.id);
     } catch (err: any) {
@@ -227,14 +265,14 @@ function ReceptionPortalContent() {
     }
   }
 
-  async function handleQrCheckIn(e: React.FormEvent) {
-    e.preventDefault();
-    if (!qrInput.trim()) return;
+  async function performQrCheckIn(token: string) {
+    const trimmed = token.trim();
+    if (!trimmed) return;
     try {
       setError('');
       const res = await apiFetch('/queue/checkin-qr', {
         method: 'POST',
-        body: JSON.stringify({ qrToken: qrInput.trim() }),
+        body: JSON.stringify({ qrToken: trimmed }),
       });
       setMessage(
         `QR Checked In: Queue #${res.queueEntry.queueNumber} (${res.queueEntry.patient?.fullName ?? 'Patient'}) is now WAITING with priority.`,
@@ -246,6 +284,11 @@ function ReceptionPortalContent() {
     }
   }
 
+  async function handleQrCheckIn(e: React.FormEvent) {
+    e.preventDefault();
+    await performQrCheckIn(qrInput);
+  }
+
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedSessionId) {
@@ -254,16 +297,20 @@ function ReceptionPortalContent() {
     }
     try {
       setError('');
+      const parsedDiscount = Math.max(0, Number(discountAmount) || 0);
       const res = await apiFetch('/appointments', {
         method: 'POST',
         body: JSON.stringify({
           sessionId: selectedSessionId,
-          patientName,
-          patientMobile,
+          patientId: selectedPatient?.id || undefined,
+          patientName: selectedPatient ? selectedPatient.fullName : patientName,
+          patientMobile: selectedPatient ? selectedPatient.mobile : patientMobile,
           bookingSource,
           checkInImmediately: bookingSource === 'WALK_IN',
           paymentMethod: markPaid ? paymentMethod : undefined,
           markPaid,
+          discountAmount: parsedDiscount > 0 ? parsedDiscount : undefined,
+          notes: bookingNotes.trim() || undefined,
         }),
       });
       setMessage(
@@ -272,6 +319,11 @@ function ReceptionPortalContent() {
       setLastAppointmentId(res.appointmentId);
       setPatientName('');
       setPatientMobile('');
+      setDiscountAmount('');
+      setBookingNotes('');
+      setSelectedPatient(null);
+      setPatientLookup('');
+      setPatientMatches([]);
       await loadQueue(selectedSessionId);
       await loadDashboard();
     } catch (err: any) {
@@ -296,8 +348,55 @@ function ReceptionPortalContent() {
   }
 
   async function manualCheckIn(queueEntryId: string) {
-    await apiFetch(`/queue/${queueEntryId}/checkin`, { method: 'POST' });
-    await loadQueue(selectedSessionId);
+    setError('');
+    try {
+      await apiFetch(`/queue/${queueEntryId}/checkin`, { method: 'POST' });
+      await loadQueue(selectedSessionId);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
+  async function queueAction(queueEntryId: string, action: 'recall' | 'no-show', label: string) {
+    setError('');
+    try {
+      await apiFetch(`/queue/${queueEntryId}/${action}`, { method: 'POST' });
+      setMessage(label);
+      await loadQueue(selectedSessionId);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
+  async function reorderQueueEntry(queueEntryId: string, manualOrder: number | null, label: string) {
+    setError('');
+    try {
+      await apiFetch(`/queue/${queueEntryId}/reorder`, {
+        method: 'PATCH',
+        body: JSON.stringify({ manualOrder }),
+      });
+      setMessage(label);
+      await loadQueue(selectedSessionId);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
+  async function cancelAppointment(appointmentId: string, queueNumber: number) {
+    const confirmed = window.confirm(`Cancel appointment for Queue #${queueNumber}?`);
+    if (!confirmed) return;
+    setError('');
+    try {
+      await apiFetch(`/appointments/${appointmentId}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Cancelled at reception desk' }),
+      });
+      setMessage(`Appointment for Queue #${queueNumber} cancelled.`);
+      await loadQueue(selectedSessionId);
+      await loadDashboard();
+    } catch (err: any) {
+      setError(err.message);
+    }
   }
 
   async function handleCollectPayment(appointmentId: string, queueNumber: number) {
@@ -334,8 +433,15 @@ function ReceptionPortalContent() {
             </p>
           </div>
           <div className="flex items-center gap-3 text-sm">
-            <Link href="/owner" className="rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100">
-              Owner
+            <button
+              type="button"
+              onClick={() => setShowDirectory(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100"
+            >
+              <Users className="h-4 w-4" /> Patients
+            </button>
+            <Link href="/admin" className="rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100">
+              Admin Portal
             </Link>
             <Link href="/tv" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100">
               <Tv className="h-4 w-4" /> Waiting Room TV
@@ -422,6 +528,16 @@ function ReceptionPortalContent() {
                 title="Max Patients"
               />
               <span className="text-slate-500">max</span>
+              <select
+                value={sessionPaymentPolicy}
+                onChange={(e) => setSessionPaymentPolicy(e.target.value as any)}
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-medium"
+                title="Online Payment Policy"
+              >
+                <option value="PAY_AT_RECEPTION">Pay at Reception</option>
+                <option value="DEPOSIT">Online Deposit</option>
+                <option value="FULL_PAYMENT">Online Full Payment</option>
+              </select>
             </div>
           </div>
 
@@ -508,6 +624,23 @@ function ReceptionPortalContent() {
 
             {activeSession && (
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                {activeSession.actualArrivalTime ? (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2.5 py-1 font-medium text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Arrived{' '}
+                    {new Date(activeSession.actualArrivalTime).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => updateActiveSession({ markArrived: true })}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-medium text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Mark Doctor Arrived
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => updateActiveSession({ delayMinutes: (activeSession.delayMinutes || 0) + 15 })}
@@ -554,6 +687,14 @@ function ReceptionPortalContent() {
                 placeholder="Scan or enter QR token (e.g. QR-A1B2C3...)"
                 className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-teal-600 focus:outline-none"
               />
+              <button
+                type="button"
+                onClick={() => setShowCameraScanner(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-100"
+                title="Scan QR with Webcam / Tablet Camera"
+              >
+                <Camera className="h-4 w-4" /> Camera
+              </button>
               <button
                 type="submit"
                 className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700"
@@ -638,25 +779,113 @@ function ReceptionPortalContent() {
                 </select>
               )}
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Patient Full Name</label>
-              <input
-                required
-                value={patientName}
-                onChange={(e) => setPatientName(e.target.value)}
-                placeholder="Patient name"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+            {/* Returning Patient Search */}
+            <div className="relative">
+              <label className="block text-xs font-medium text-slate-700">
+                Search Returning Patient (optional)
+              </label>
+              {selectedPatient ? (
+                <div className="mt-1 flex items-center justify-between rounded-lg border border-teal-300 bg-teal-50 px-3 py-2 text-xs">
+                  <div>
+                    <div className="font-semibold text-teal-900">{selectedPatient.fullName}</div>
+                    <div className="text-teal-700">
+                      {selectedPatient.patientCode} · {selectedPatient.mobile}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPatient(null);
+                      setPatientLookup('');
+                    }}
+                    className="rounded border border-teal-300 bg-white px-2 py-0.5 font-semibold text-teal-800 hover:bg-teal-100"
+                  >
+                    Clear
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="relative mt-1">
+                    <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      value={patientLookup}
+                      onChange={(e) => setPatientLookup(e.target.value)}
+                      placeholder="Type name, mobile, or PAT-..."
+                      className="w-full rounded-lg border border-slate-300 py-2 pl-8 pr-3 text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  {patientMatches.length > 0 && (
+                    <div className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-sm">
+                      {patientMatches.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPatient(p);
+                            setPatientName(p.fullName);
+                            setPatientMobile(p.mobile);
+                            setPatientMatches([]);
+                          }}
+                          className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-teal-50"
+                        >
+                          <span className="font-semibold text-slate-900">{p.fullName}</span>
+                          <span className="text-slate-500">
+                            {p.patientCode} · {p.mobile}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Mobile Number</label>
-              <input
-                required
-                value={patientMobile}
-                onChange={(e) => setPatientMobile(e.target.value)}
-                placeholder="07X XXX XXXX"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+
+            {!selectedPatient && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Patient Full Name</label>
+                  <input
+                    required
+                    value={patientName}
+                    onChange={(e) => setPatientName(e.target.value)}
+                    placeholder="Patient name"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Mobile Number</label>
+                  <input
+                    required
+                    value={patientMobile}
+                    onChange={(e) => setPatientMobile(e.target.value)}
+                    placeholder="07X XXX XXXX"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Discount (LKR)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={discountAmount}
+                  onChange={(e) => setDiscountAmount(e.target.value)}
+                  placeholder="0"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Notes (optional)</label>
+                <input
+                  value={bookingNotes}
+                  onChange={(e) => setBookingNotes(e.target.value)}
+                  placeholder="e.g. Senior discount"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
             </div>
             <button
               type="submit"
@@ -699,14 +928,33 @@ function ReceptionPortalContent() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {(queueData?.entries ?? []).map((entry: any) => {
-                    const paidPayment = (entry.appointment.payments || []).find(
-                      (p: any) => p.status === 'PAID',
+                    const settledPayments = (entry.appointment.payments || []).filter(
+                      (p: any) => p.status === 'PAID' || p.status === 'PARTIALLY_PAID',
                     );
-                    const isPaid = Boolean(paidPayment);
+                    const totalPaid = settledPayments.reduce(
+                      (sum: number, p: any) => sum + Number(p.amount),
+                      0,
+                    );
+                    const totalPayable = Number(entry.appointment.totalPayable);
+                    const balanceDue = Math.max(0, totalPayable - totalPaid);
+                    const latestMethod = settledPayments[0]?.method || 'CASH';
+                    const refundedPayment = (entry.appointment.payments || []).find(
+                      (p: any) => p.status === 'REFUNDED',
+                    );
+                    const isPaid = totalPaid > 0 && balanceDue <= 0;
+                    const isPartial = totalPaid > 0 && balanceDue > 0;
+                    const isRefunded = Boolean(refundedPayment) && totalPaid === 0;
 
                     return (
                       <tr key={entry.id}>
-                        <td className="py-3 pr-3 font-bold text-slate-900">#{entry.queueNumber}</td>
+                        <td className="py-3 pr-3 font-bold text-slate-900">
+                          <div>#{entry.queueNumber}</div>
+                          {entry.manualOrder !== null && entry.status === 'WAITING' && (
+                            <span className="mt-0.5 inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                              Priority #{entry.manualOrder}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-3 pr-3">
                           <div className="font-medium text-slate-900">{entry.patient.fullName}</div>
                           <div className="text-xs text-slate-500">
@@ -725,7 +973,9 @@ function ReceptionPortalContent() {
                                   ? 'bg-amber-100 text-amber-800'
                                   : entry.status === 'IN_CONSULTATION' || entry.status === 'CALLED'
                                     ? 'bg-blue-100 text-blue-800'
-                                    : 'bg-slate-100 text-slate-700'
+                                    : entry.status === 'CANCELLED' || entry.status === 'NO_SHOW'
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : 'bg-slate-100 text-slate-700'
                             }`}
                           >
                             {entry.status === 'BOOKED' ? 'BOOKED (Not Arrived)' : entry.status}
@@ -734,12 +984,25 @@ function ReceptionPortalContent() {
                         <td className="py-3 pr-3">
                           {isPaid ? (
                             <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-                              PAID ({paidPayment.method})
+                              PAID ({latestMethod})
+                            </span>
+                          ) : isPartial ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+                                DEPOSIT PAID · LKR {totalPaid.toLocaleString()}
+                              </span>
+                              <div className="text-[11px] font-semibold text-rose-700">
+                                Bal: LKR {balanceDue.toLocaleString()}
+                              </div>
+                            </div>
+                          ) : isRefunded ? (
+                            <span className="inline-flex rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                              REFUNDED
                             </span>
                           ) : (
                             <div className="space-y-1">
                               <span className="inline-flex rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">
-                                UNPAID · LKR {Number(entry.appointment.totalPayable).toLocaleString()}
+                                UNPAID · LKR {totalPayable.toLocaleString()}
                               </span>
                             </div>
                           )}
@@ -747,14 +1010,106 @@ function ReceptionPortalContent() {
                         <td className="py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
                             {entry.status === 'BOOKED' && (
+                              <>
+                                <button
+                                  onClick={() => manualCheckIn(entry.id)}
+                                  className="inline-flex items-center gap-1 rounded-md bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-100"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Arrived
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    queueAction(
+                                      entry.id,
+                                      'no-show',
+                                      `Queue #${entry.queueNumber} marked NO_SHOW.`,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                                  title="Mark No-Show"
+                                >
+                                  <UserX className="h-3.5 w-3.5" /> No-Show
+                                </button>
+                              </>
+                            )}
+                            {entry.status === 'WAITING' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    reorderQueueEntry(
+                                      entry.id,
+                                      1,
+                                      `Queue #${entry.queueNumber} moved to top priority.`,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                                  title="Move to top priority"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" /> Priority
+                                </button>
+                                {entry.manualOrder !== null && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      reorderQueueEntry(
+                                        entry.id,
+                                        null,
+                                        `Queue #${entry.queueNumber} restored to normal order.`,
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                                    title="Reset queue order"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </>
+                            )}
+                            {entry.status === 'SKIPPED' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    queueAction(
+                                      entry.id,
+                                      'recall',
+                                      `Recalled Queue #${entry.queueNumber}.`,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" /> Recall
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    queueAction(
+                                      entry.id,
+                                      'no-show',
+                                      `Queue #${entry.queueNumber} marked NO_SHOW.`,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                                >
+                                  <UserX className="h-3.5 w-3.5" /> No-Show
+                                </button>
+                              </>
+                            )}
+                            {(entry.status === 'BOOKED' || entry.status === 'WAITING') && (
                               <button
-                                onClick={() => manualCheckIn(entry.id)}
-                                className="inline-flex items-center gap-1 rounded-md bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-100"
+                                type="button"
+                                onClick={() =>
+                                  cancelAppointment(entry.appointment.id, entry.queueNumber)
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                                title="Cancel Appointment"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Arrived
+                                <Ban className="h-3.5 w-3.5" /> Cancel
                               </button>
                             )}
-                            {!isPaid && (
+                            {balanceDue > 0 && !isRefunded && entry.status !== 'CANCELLED' && (
                               <button
                                 type="button"
                                 disabled={collectingId === entry.appointment.id}
@@ -763,7 +1118,8 @@ function ReceptionPortalContent() {
                                 }
                                 className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                               >
-                                <Banknote className="h-3.5 w-3.5" /> Collect
+                                <Banknote className="h-3.5 w-3.5" />{' '}
+                                {isPartial ? 'Collect Bal' : 'Collect'}
                               </button>
                             )}
                             <button
@@ -799,6 +1155,25 @@ function ReceptionPortalContent() {
       <ThermalReceiptModal
         receipt={activeReceipt}
         onClose={() => setActiveReceipt(null)}
+      />
+      <PatientDirectoryModal
+        open={showDirectory}
+        onClose={() => setShowDirectory(false)}
+        onSelectForBooking={(patient) => {
+          setSelectedPatient(patient);
+          setPatientName(patient.fullName);
+          setPatientMobile(patient.mobile);
+          setMessage(`Selected returning patient ${patient.fullName} (${patient.patientCode}).`);
+        }}
+      />
+      <QrCameraScannerModal
+        open={showCameraScanner}
+        onClose={() => setShowCameraScanner(false)}
+        onDetected={(token) => {
+          setShowCameraScanner(false);
+          setQrInput(token);
+          performQrCheckIn(token);
+        }}
       />
     </div>
   );

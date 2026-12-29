@@ -28,8 +28,8 @@ export function AuthGuard({ allowedRoles, children }: AuthGuardProps) {
         roles.includes('SUPER_ADMIN') || roles.some((role) => allowedRoles.includes(role));
 
       if (!hasAccess) {
-        if (roles.includes('CLINIC_OWNER') || roles.includes('ACCOUNTANT')) {
-          router.replace('/owner');
+        if (roles.includes('CLINIC_OWNER')) {
+          router.replace('/admin');
         } else if (roles.includes('DOCTOR')) {
           router.replace('/doctor');
         } else {

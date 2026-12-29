@@ -26,9 +26,10 @@ export async function resolveTenantId(
   }
 
   if (user.roles.includes(RoleCode.SUPER_ADMIN)) {
-    if (requestedTenantId) {
+    const targetTenantId = requestedTenantId ?? user.requestedTenantId;
+    if (targetTenantId) {
       const tenant = await prisma.tenant.findUnique({
-        where: { id: requestedTenantId },
+        where: { id: targetTenantId },
         select: { id: true },
       });
       if (!tenant) {

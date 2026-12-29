@@ -44,12 +44,57 @@ async function main() {
     { code: 'reports.view', module: 'reports', description: 'View financial and operational reports' },
   ];
 
+  const permissions = new Map<string, string>();
   for (const p of permissionDefs) {
-    await prisma.permission.upsert({
+    const perm = await prisma.permission.upsert({
       where: { code: p.code },
       update: { module: p.module, description: p.description },
       create: p,
     });
+    permissions.set(p.code, perm.id);
+  }
+
+  // Link core permissions to roles
+  const rolePermissionMap: Partial<Record<RoleCode, string[]>> = {
+    [RoleCode.SUPER_ADMIN]: permissionDefs.map((p) => p.code),
+    [RoleCode.CLINIC_OWNER]: permissionDefs.filter((p) => p.code !== 'tenants.manage').map((p) => p.code),
+    [RoleCode.BRANCH_MANAGER]: [
+      'branches.manage',
+      'doctors.manage',
+      'sessions.manage',
+      'patients.manage',
+      'appointments.manage',
+      'queue.operate',
+      'queue.reorder',
+      'payments.collect',
+      'payments.refund',
+      'reports.view',
+    ],
+    [RoleCode.RECEPTIONIST]: [
+      'sessions.manage',
+      'patients.manage',
+      'appointments.manage',
+      'queue.operate',
+      'queue.reorder',
+      'payments.collect',
+    ],
+    [RoleCode.CASHIER]: ['payments.collect', 'payments.refund', 'reports.view'],
+    [RoleCode.DOCTOR]: ['sessions.manage', 'queue.operate'],
+    [RoleCode.ACCOUNTANT]: ['settlements.manage', 'reports.view'],
+  };
+
+  for (const [roleCode, permCodes] of Object.entries(rolePermissionMap)) {
+    const roleId = roles.get(roleCode as RoleCode);
+    if (!roleId || !permCodes) continue;
+    for (const code of permCodes) {
+      const permissionId = permissions.get(code);
+      if (!permissionId) continue;
+      await prisma.rolePermission.upsert({
+        where: { roleId_permissionId: { roleId, permissionId } },
+        update: {},
+        create: { roleId, permissionId },
+      });
+    }
   }
 
   // 3. Seed Initial Tenant (Clinic) & Main Branch
@@ -117,7 +162,6 @@ async function main() {
   await seedUser('owner@lankacare.lk', 'Dr. Nimal Silva (Owner)', RoleCode.CLINIC_OWNER);
   await seedUser('reception@lankacare.lk', 'Kavindi Perera (Reception)', RoleCode.RECEPTIONIST);
   const doctorUser1 = await seedUser('pereira@lankacare.lk', 'Dr. ABC Pereira', RoleCode.DOCTOR);
-  const doctorUser2 = await seedUser('fernando@lankacare.lk', 'Dr. S. Fernando', RoleCode.DOCTOR);
 
   // 5. Seed Specialties & Doctors
   const physicianSpec = await prisma.specialty.upsert({
@@ -149,22 +193,28 @@ async function main() {
     },
   });
 
-  const drFernando = await prisma.doctor.upsert({
-    where: { userId: doctorUser2.id },
-    update: {},
-    create: {
-      tenantId: tenant.id,
-      userId: doctorUser2.id,
-      fullName: 'Dr. S. Fernando',
-      slmcNumber: 'SLMC-31098',
-      mobile: '+94 77 444 5566',
-      email: 'fernando@lankacare.lk',
-      defaultDoctorFee: 3000,
-      defaultClinicFee: 500,
-      avgConsultationMins: 6,
-      settlementFrequency: SettlementFrequency.MONTHLY,
-    },
+  let drFernando = await prisma.doctor.findFirst({
+    where: { tenantId: tenant.id, slmcNumber: 'SLMC-31098' },
   });
+  if (!drFernando) {
+    drFernando = await prisma.doctor.create({
+      data: {
+        tenantId: tenant.id,
+        fullName: 'Dr. S. Fernando',
+        slmcNumber: 'SLMC-31098',
+        mobile: '+94 77 444 5566',
+        defaultDoctorFee: 3000,
+        defaultClinicFee: 500,
+        avgConsultationMins: 6,
+        settlementFrequency: SettlementFrequency.MONTHLY,
+      },
+    });
+  } else if (drFernando.userId) {
+    drFernando = await prisma.doctor.update({
+      where: { id: drFernando.id },
+      data: { userId: null },
+    });
+  }
 
   await prisma.doctorSpecialty.upsert({
     where: { doctorId_specialtyId: { doctorId: drPereira.id, specialtyId: physicianSpec.id } },
@@ -189,19 +239,21 @@ async function main() {
   });
 
   // 6. Seed Today's Sample Sessions (if none exist)
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const now = new Date();
+  const todayLocal = new Date(now);
+  todayLocal.setHours(0, 0, 0, 0);
+  const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 
   const existingSession = await prisma.doctorSession.findFirst({
     where: { tenantId: tenant.id, doctorId: drPereira.id, sessionDate: today },
   });
 
   if (!existingSession) {
-    const start1 = new Date(today);
+    const start1 = new Date(todayLocal);
     start1.setHours(17, 0, 0, 0);
-    const exp1 = new Date(today);
+    const exp1 = new Date(todayLocal);
     exp1.setHours(17, 15, 0, 0);
-    const end1 = new Date(today);
+    const end1 = new Date(todayLocal);
     end1.setHours(20, 0, 0, 0);
 
     await prisma.doctorSession.createMany({
@@ -236,12 +288,60 @@ async function main() {
     });
   }
 
+  // 7. Seed sample weekly recurring schedules (if none exist)
+  const existingScheduleCount = await prisma.doctorSchedule.count({ where: { tenantId: tenant.id } });
+  if (existingScheduleCount === 0) {
+    await prisma.doctorSchedule.createMany({
+      data: [
+        {
+          tenantId: tenant.id,
+          branchId: mainBranch.id,
+          doctorId: drPereira.id,
+          dayOfWeek: 1, // Monday
+          label: 'Evening Session',
+          arrivalTime: '17:00',
+          expectedStartTime: '17:15',
+          sessionEndTime: '20:00',
+          avgConsultationMins: 5,
+          maxPatients: 30,
+          onlinePaymentPolicy: OnlinePaymentPolicy.PAY_AT_RECEPTION,
+        },
+        {
+          tenantId: tenant.id,
+          branchId: mainBranch.id,
+          doctorId: drPereira.id,
+          dayOfWeek: 3, // Wednesday
+          label: 'Evening Session',
+          arrivalTime: '17:00',
+          expectedStartTime: '17:15',
+          sessionEndTime: '20:00',
+          avgConsultationMins: 5,
+          maxPatients: 30,
+          onlinePaymentPolicy: OnlinePaymentPolicy.PAY_AT_RECEPTION,
+        },
+        {
+          tenantId: tenant.id,
+          branchId: mainBranch.id,
+          doctorId: drFernando.id,
+          dayOfWeek: 2, // Tuesday
+          label: 'Evening Session',
+          arrivalTime: '17:00',
+          expectedStartTime: '17:15',
+          sessionEndTime: '20:00',
+          avgConsultationMins: 6,
+          maxPatients: 25,
+          onlinePaymentPolicy: OnlinePaymentPolicy.PAY_AT_RECEPTION,
+        },
+      ],
+    });
+  }
+
   console.log('Seed completed successfully!');
   console.log('Demo logins (Password: Admin@123):');
   console.log('  Super Admin : superadmin@cms.lk');
   console.log('  Owner       : owner@lankacare.lk');
   console.log('  Reception   : reception@lankacare.lk');
-  console.log('  Doctor 1    : pereira@lankacare.lk');
+  console.log('  Doctor      : pereira@lankacare.lk');
 }
 
 main()

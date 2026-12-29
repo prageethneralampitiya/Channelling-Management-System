@@ -4,6 +4,7 @@ import {
   AppointmentStatus,
   BookingSource,
   CheckInMethod,
+  OnlinePaymentPolicy,
   PaymentMethod,
   PaymentStatus,
   QueueStatus,
@@ -28,8 +29,24 @@ export interface CreateBookingInput {
   checkInImmediately?: boolean;
   paymentMethod?: PaymentMethod;
   markPaid?: boolean;
+  discountAmount?: number;
+  notes?: string;
   createdByUserId?: string;
   actor?: AuthUser;
+}
+
+function compareWaitingPriority(
+  a: { manualOrder: number | null; queueNumber: number },
+  b: { manualOrder: number | null; queueNumber: number },
+): number {
+  if (a.manualOrder !== null && b.manualOrder !== null) {
+    if (a.manualOrder !== b.manualOrder) return a.manualOrder - b.manualOrder;
+  } else if (a.manualOrder !== null) {
+    return -1;
+  } else if (b.manualOrder !== null) {
+    return 1;
+  }
+  return a.queueNumber - b.queueNumber;
 }
 
 @Injectable()
@@ -86,7 +103,15 @@ export class AppointmentsService {
 
         // 3. Resolve or create patient (prevent unnecessary duplication by mobile)
         let patientId = input.patientId;
-        if (!patientId) {
+        if (patientId) {
+          const existing = await tx.patient.findFirst({
+            where: { id: patientId, tenantId: session.tenantId },
+            select: { id: true },
+          });
+          if (!existing) {
+            throw new NotFoundException('Patient not found');
+          }
+        } else {
           if (!input.patientName || !input.patientMobile) {
             throw new BadRequestException('Patient name and mobile number are required');
           }
@@ -113,18 +138,38 @@ export class AppointmentsService {
           }
         }
 
-        // 4. Calculate fees (Doctor Fee + Clinic Service Charge)
+        // 4. Calculate fees (Doctor Fee + Clinic Service Charge - Discount)
         const doctorFee = Number(session.doctor.defaultDoctorFee);
         const clinicServiceFee = Number(
           session.doctor.defaultClinicFee ?? session.branch.defaultServiceCharge,
         );
-        const totalPayable = doctorFee + clinicServiceFee;
+        const rawTotal = doctorFee + clinicServiceFee;
+        const discountAmount = Math.min(Math.max(0, input.discountAmount ?? 0), rawTotal);
+        const totalPayable = Math.max(0, rawTotal - discountAmount);
 
         const qrToken = `QR-${randomBytes(6).toString('hex').toUpperCase()}`;
         const channelChitNumber = `CH-${Date.now().toString(36).toUpperCase()}-${allocatedQueueNumber}`;
 
         const isArrivedNow =
           input.bookingSource === BookingSource.WALK_IN || Boolean(input.checkInImmediately);
+
+        const requiresOnlinePayment =
+          input.bookingSource === BookingSource.ONLINE &&
+          session.onlinePaymentPolicy !== OnlinePaymentPolicy.PAY_AT_RECEPTION;
+
+        const requiredOnlineAmount = !requiresOnlinePayment
+          ? 0
+          : session.onlinePaymentPolicy === OnlinePaymentPolicy.FULL_PAYMENT
+            ? totalPayable
+            : Math.min(
+                clinicServiceFee > 0 ? clinicServiceFee : Math.round(totalPayable * 0.25),
+                totalPayable,
+              );
+
+        const gatewayRef =
+          requiresOnlinePayment && requiredOnlineAmount > 0
+            ? `PGW-${randomBytes(6).toString('hex').toUpperCase()}`
+            : null;
 
         // 5. Create appointment + independent QueueEntry
         const appointment = await tx.appointment.create({
@@ -136,10 +181,16 @@ export class AppointmentsService {
             channelChitNumber,
             qrToken,
             bookingSource: input.bookingSource,
-            status: isArrivedNow ? AppointmentStatus.CHECKED_IN : AppointmentStatus.CONFIRMED,
+            status: requiresOnlinePayment
+              ? AppointmentStatus.PENDING_PAYMENT
+              : isArrivedNow
+                ? AppointmentStatus.CHECKED_IN
+                : AppointmentStatus.CONFIRMED,
             doctorFee,
             clinicServiceFee,
+            discountAmount,
             totalPayable,
+            notes: input.notes?.trim() || null,
             createdByUserId: input.createdByUserId,
           },
           include: {
@@ -166,8 +217,28 @@ export class AppointmentsService {
           },
         });
 
-        // 6. Optional immediate payment with immutable doctor/clinic split allocations
-        if (input.markPaid && input.paymentMethod) {
+        // 6. Online gateway pending payment OR immediate staff payment
+        if (requiresOnlinePayment && requiredOnlineAmount > 0 && gatewayRef) {
+          await tx.payment.create({
+            data: {
+              tenantId: session.tenantId,
+              branchId: session.branchId,
+              appointmentId: appointment.id,
+              amount: requiredOnlineAmount,
+              method: PaymentMethod.ONLINE_GATEWAY,
+              status: PaymentStatus.PENDING,
+              gatewayRef,
+            },
+          });
+        } else if (input.markPaid && input.paymentMethod) {
+          const allocations: { type: AllocationType; amount: number }[] = [
+            { type: AllocationType.DOCTOR_FEE, amount: doctorFee },
+            { type: AllocationType.CLINIC_SERVICE_CHARGE, amount: clinicServiceFee },
+          ];
+          if (discountAmount > 0) {
+            allocations.push({ type: AllocationType.DISCOUNT, amount: discountAmount });
+          }
+
           await tx.payment.create({
             data: {
               tenantId: session.tenantId,
@@ -178,16 +249,20 @@ export class AppointmentsService {
               status: PaymentStatus.PAID,
               receivedById: input.createdByUserId,
               allocations: {
-                create: [
-                  { type: AllocationType.DOCTOR_FEE, amount: doctorFee },
-                  { type: AllocationType.CLINIC_SERVICE_CHARGE, amount: clinicServiceFee },
-                ],
+                create: allocations,
               },
             },
           });
         }
 
-        return { appointment, queueEntry, session };
+        return {
+          appointment,
+          queueEntry,
+          session,
+          requiresOnlinePayment,
+          requiredOnlineAmount,
+          gatewayRef,
+        };
       }),
     );
 
@@ -199,6 +274,7 @@ export class AppointmentsService {
 
     return {
       appointmentId: result.appointment.id,
+      appointmentStatus: result.appointment.status,
       channelChitNumber: result.appointment.channelChitNumber,
       qrToken: result.appointment.qrToken,
       queueNumber: result.queueEntry.queueNumber,
@@ -207,7 +283,215 @@ export class AppointmentsService {
       patientName: result.appointment.patient.fullName,
       doctorFee: Number(result.appointment.doctorFee),
       clinicServiceFee: Number(result.appointment.clinicServiceFee),
+      discountAmount: Number(result.appointment.discountAmount),
       totalPayable: Number(result.appointment.totalPayable),
+      onlinePaymentPolicy: result.session.onlinePaymentPolicy,
+      requiresOnlinePayment: result.requiresOnlinePayment,
+      requiredOnlineAmount: result.requiredOnlineAmount,
+      balanceAfterOnline: Math.max(
+        0,
+        Number(result.appointment.totalPayable) - result.requiredOnlineAmount,
+      ),
+      gatewayRef: result.gatewayRef,
+    };
+  }
+
+  async cancelBooking(
+    tenantId: string,
+    appointmentId: string,
+    actor: AuthUser,
+    reason?: string,
+  ) {
+    const appointment = await this.prisma.appointment.findFirst({
+      where: { id: appointmentId, tenantId },
+      include: { queueEntry: true, session: true },
+    });
+
+    if (!appointment) throw new NotFoundException('Appointment not found');
+    assertBranchAccess(actor, appointment.branchId);
+
+    if (appointment.status === AppointmentStatus.CANCELLED) {
+      throw new BadRequestException('Appointment is already cancelled');
+    }
+    if (appointment.status === AppointmentStatus.COMPLETED) {
+      throw new BadRequestException('Completed appointments cannot be cancelled');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const updatedNotes = reason?.trim()
+        ? appointment.notes
+          ? `${appointment.notes}\nCancelled: ${reason.trim()}`
+          : `Cancelled: ${reason.trim()}`
+        : appointment.notes;
+
+      await tx.appointment.update({
+        where: { id: appointment.id },
+        data: {
+          status: AppointmentStatus.CANCELLED,
+          notes: updatedNotes,
+        },
+      });
+
+      if (appointment.queueEntry && appointment.queueEntry.status !== QueueStatus.COMPLETED) {
+        await tx.queueEntry.update({
+          where: { id: appointment.queueEntry.id },
+          data: { status: QueueStatus.CANCELLED },
+        });
+      }
+
+      await tx.doctorSession.updateMany({
+        where: {
+          id: appointment.sessionId,
+          bookedCount: { gt: 0 },
+        },
+        data: { bookedCount: { decrement: 1 } },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          tenantId,
+          actorId: actor.userId,
+          action: 'APPOINTMENT_CANCELLED',
+          entityType: 'Appointment',
+          entityId: appointment.id,
+          beforeData: {
+            status: appointment.status,
+            queueStatus: appointment.queueEntry?.status ?? null,
+          },
+          afterData: {
+            status: AppointmentStatus.CANCELLED,
+            reason: reason?.trim() || null,
+          },
+        },
+      });
+    });
+
+    await this.queueService.recalculateAndBroadcast(
+      tenantId,
+      appointment.branchId,
+      appointment.sessionId,
+    );
+
+    return { cancelled: true, appointmentId: appointment.id };
+  }
+
+  async lookupPublicBooking(rawQuery?: string) {
+    const query = rawQuery?.trim();
+    if (!query) {
+      throw new BadRequestException('Please provide a QR token or Chit number');
+    }
+
+    const appointment = await this.prisma.appointment.findFirst({
+      where: {
+        OR: [
+          { qrToken: { equals: query, mode: 'insensitive' } },
+          { channelChitNumber: { equals: query, mode: 'insensitive' } },
+        ],
+      },
+      include: {
+        tenant: { select: { name: true, currency: true } },
+        branch: { select: { name: true } },
+        patient: { select: { fullName: true } },
+        session: {
+          include: {
+            doctor: {
+              select: {
+                fullName: true,
+                specialties: { include: { specialty: { select: { name: true } } } },
+              },
+            },
+          },
+        },
+        queueEntry: true,
+        payments: {
+          include: { refunds: true },
+          orderBy: { createdAt: 'desc' },
+        },
+      },
+    });
+
+    if (!appointment) {
+      throw new NotFoundException('Booking not found. Please check your QR token or Chit number.');
+    }
+
+    const paidAmount = appointment.payments
+      .filter((p) => p.status === PaymentStatus.PAID || p.status === PaymentStatus.PARTIALLY_PAID)
+      .reduce((sum, p) => {
+        const refunded = p.refunds.reduce((rs, r) => rs + Number(r.amount), 0);
+        return sum + Math.max(0, Number(p.amount) - refunded);
+      }, 0);
+    const totalPayable = Number(appointment.totalPayable);
+    const balanceDue = Math.max(0, totalPayable - paidAmount);
+    const pendingOnline = appointment.payments.find(
+      (p) => p.method === PaymentMethod.ONLINE_GATEWAY && p.status === PaymentStatus.PENDING,
+    );
+    const derivedPaymentStatus =
+      balanceDue <= 0 && paidAmount > 0
+        ? 'PAID'
+        : paidAmount > 0 && balanceDue > 0
+          ? 'PARTIALLY_PAID'
+          : appointment.payments[0]?.status ?? 'PENDING';
+
+    const activeEntries = await this.prisma.queueEntry.findMany({
+      where: {
+        sessionId: appointment.sessionId,
+        status: {
+          in: [QueueStatus.IN_CONSULTATION, QueueStatus.CALLED, QueueStatus.WAITING],
+        },
+      },
+      select: { id: true, queueNumber: true, manualOrder: true, status: true },
+      orderBy: { queueNumber: 'asc' },
+    });
+
+    const currentEntry =
+      activeEntries.find((e) => e.status === QueueStatus.IN_CONSULTATION) ??
+      activeEntries.find((e) => e.status === QueueStatus.CALLED) ??
+      null;
+
+    const waitingEntries = activeEntries
+      .filter((e) => e.status === QueueStatus.WAITING)
+      .sort(compareWaitingPriority);
+
+    let patientsAhead = 0;
+    const myStatus = appointment.queueEntry?.status;
+    if (myStatus === QueueStatus.WAITING && appointment.queueEntry) {
+      const idx = waitingEntries.findIndex((e) => e.id === appointment.queueEntry!.id);
+      patientsAhead = idx >= 0 ? idx : 0;
+    } else if (myStatus === QueueStatus.BOOKED) {
+      patientsAhead = waitingEntries.length;
+    }
+
+    return {
+      appointmentId: appointment.id,
+      channelChitNumber: appointment.channelChitNumber,
+      qrToken: appointment.qrToken,
+      bookingStatus: appointment.status,
+      queueNumber: appointment.queueEntry?.queueNumber ?? null,
+      queueStatus: appointment.queueEntry?.status ?? null,
+      estimatedTime:
+        appointment.queueEntry?.estimatedTime ?? appointment.session.expectedStartTime,
+      currentQueueNumber: currentEntry?.queueNumber ?? null,
+      patientsAhead,
+      delayMinutes: appointment.session.delayMinutes,
+      sessionStatus: appointment.session.status,
+      sessionLabel: appointment.session.label,
+      sessionDate: appointment.session.sessionDate,
+      expectedStartTime: appointment.session.expectedStartTime,
+      doctorName: appointment.session.doctor.fullName,
+      specialty: appointment.session.doctor.specialties[0]?.specialty.name ?? 'Consultant',
+      branchName: appointment.branch.name,
+      clinicName: appointment.tenant.name,
+      patientName: appointment.patient.fullName,
+      doctorFee: Number(appointment.doctorFee),
+      clinicServiceFee: Number(appointment.clinicServiceFee),
+      discountAmount: Number(appointment.discountAmount),
+      totalPayable,
+      paidAmount,
+      balanceDue,
+      onlinePaymentPolicy: appointment.session.onlinePaymentPolicy,
+      pendingGatewayRef: pendingOnline?.gatewayRef ?? null,
+      pendingOnlineAmount: pendingOnline ? Number(pendingOnline.amount) : 0,
+      paymentStatus: derivedPaymentStatus,
     };
   }
 }

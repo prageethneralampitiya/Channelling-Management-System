@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { AuthService } from './auth.service';
@@ -8,9 +9,12 @@ import { JwtStrategy } from './jwt.strategy';
 @Module({
   imports: [
     PassportModule,
-    JwtModule.register({
-      secret: process.env.JWT_SECRET || 'dev-clinic-cms-secret-change-me',
-      signOptions: { expiresIn: (process.env.JWT_EXPIRES_IN || '12h') as any },
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        secret: config.get<string>('JWT_SECRET') || 'dev-clinic-cms-secret-change-me',
+        signOptions: { expiresIn: (config.get<string>('JWT_EXPIRES_IN') || '12h') as any },
+      }),
     }),
   ],
   controllers: [AuthController],

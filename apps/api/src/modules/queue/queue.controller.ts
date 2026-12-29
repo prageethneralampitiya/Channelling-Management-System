@@ -113,6 +113,14 @@ export class QueueController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.DOCTOR)
+  @Post(':id/no-show')
+  async noShow(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.transitionStatus(tenantId, id, QueueStatus.NO_SHOW, user);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
   @Patch(':id/reorder')
   async reorder(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReorderDto) {

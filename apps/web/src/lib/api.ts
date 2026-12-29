@@ -12,10 +12,25 @@ export function setAuthSession(token: string, user: unknown) {
   localStorage.setItem('cms_user', JSON.stringify(user));
 }
 
+export function getActiveTenantId(): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem('cms_active_tenant_id');
+}
+
+export function setActiveTenantId(tenantId: string | null) {
+  if (typeof window === 'undefined') return;
+  if (tenantId) {
+    localStorage.setItem('cms_active_tenant_id', tenantId);
+  } else {
+    localStorage.removeItem('cms_active_tenant_id');
+  }
+}
+
 export function clearAuthSession() {
   if (typeof window === 'undefined') return;
   localStorage.removeItem('cms_token');
   localStorage.removeItem('cms_user');
+  localStorage.removeItem('cms_active_tenant_id');
 }
 
 export function getStoredUser<T = any>(): T | null {
@@ -34,12 +49,16 @@ export async function apiFetch<T = any>(
   options: RequestInit = {},
 ): Promise<T> {
   const token = getToken();
+  const activeTenantId = getActiveTenantId();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string>),
   };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
+  }
+  if (activeTenantId) {
+    headers['x-tenant-id'] = activeTenantId;
   }
 
   const res = await fetch(`${API_BASE}${path}`, {

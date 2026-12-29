@@ -1,13 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { Clock, Stethoscope } from 'lucide-react';
+import { Clock, Stethoscope, Volume2, VolumeX, Mic, MicOff } from 'lucide-react';
 import { apiFetch, WS_BASE } from '@/lib/api';
 
 interface TvCard {
   sessionId: string;
+  clinicName?: string;
   branchId: string;
+  branchCode?: string;
   branchName: string;
   doctorName: string;
   specialty: string;
@@ -20,18 +22,96 @@ interface TvCard {
   waitingCount: number;
 }
 
+function playHospitalChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const tones = [
+      { freq: 880, start: 0, dur: 0.22 },
+      { freq: 660, start: 0.24, dur: 0.35 },
+    ];
+    for (const tone of tones) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(tone.freq, ctx.currentTime + tone.start);
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + tone.start);
+      gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + tone.start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + tone.start + tone.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + tone.start);
+      osc.stop(ctx.currentTime + tone.start + tone.dur + 0.02);
+    }
+    setTimeout(() => ctx.close().catch(() => {}), 800);
+  } catch {
+    // Browser autoplay policy may block audio until user interacts
+  }
+}
+
 export default function WaitingRoomTvPage() {
   const [cards, setCards] = useState<TvCard[]>([]);
   const [now, setNow] = useState('');
   const [tenantSlug, setTenantSlug] = useState('lanka-care-medical');
+  const [branchFilter, setBranchFilter] = useState('ALL');
+  const [chimeEnabled, setChimeEnabled] = useState(true);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+
   const socketRef = useRef<Socket | null>(null);
   const joinedBranchesRef = useRef<Set<string>>(new Set());
+  const prevServingRef = useRef<Map<string, number | null>>(new Map());
+  const chimeRef = useRef(chimeEnabled);
+  const voiceRef = useRef(voiceEnabled);
+
+  useEffect(() => {
+    chimeRef.current = chimeEnabled;
+  }, [chimeEnabled]);
+
+  useEffect(() => {
+    voiceRef.current = voiceEnabled;
+  }, [voiceEnabled]);
 
   const refreshBoard = useCallback(async (slug: string) => {
     try {
       const data = await apiFetch<TvCard[]>(
         `/queue/tv/public?tenantSlug=${encodeURIComponent(slug)}`,
       );
+
+      // Detect newly called queue numbers
+      const prevMap = prevServingRef.current;
+      const isInitialLoad = prevMap.size === 0;
+      const newlyCalled: { number: number; doctorName: string }[] = [];
+
+      for (const card of data) {
+        const prev = prevMap.get(card.sessionId);
+        if (
+          !isInitialLoad &&
+          card.currentQueueNumber !== null &&
+          card.currentQueueNumber !== prev
+        ) {
+          newlyCalled.push({ number: card.currentQueueNumber, doctorName: card.doctorName });
+        }
+        prevMap.set(card.sessionId, card.currentQueueNumber);
+      }
+
+      if (newlyCalled.length > 0) {
+        if (chimeRef.current) {
+          playHospitalChime();
+        }
+        if (voiceRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          for (const call of newlyCalled) {
+            const utter = new SpeechSynthesisUtterance(
+              `Queue number ${call.number}, please proceed to ${call.doctorName}`,
+            );
+            utter.rate = 0.92;
+            window.speechSynthesis.speak(utter);
+          }
+        }
+      }
+
       setCards(data);
     } catch {
       // Keep last known state on transient network hiccup
@@ -40,8 +120,9 @@ export default function WaitingRoomTvPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const slug = params.get('tenant') || 'lanka-care-medical';
-    setTenantSlug(slug);
+    setTenantSlug(params.get('tenant') || 'lanka-care-medical');
+    const branchParam = params.get('branch');
+    if (branchParam) setBranchFilter(branchParam);
   }, []);
 
   useEffect(() => {
@@ -87,32 +168,94 @@ export default function WaitingRoomTvPage() {
     }
   }, [cards]);
 
+  const branches = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }>();
+    cards.forEach((c) => map.set(c.branchId, { id: c.branchId, name: c.branchName }));
+    return Array.from(map.values());
+  }, [cards]);
+
+  const visibleCards = useMemo(() => {
+    if (branchFilter === 'ALL') return cards;
+    return cards.filter(
+      (c) =>
+        c.branchId === branchFilter ||
+        c.branchCode?.toLowerCase() === branchFilter.toLowerCase(),
+    );
+  }, [cards, branchFilter]);
+
+  const clinicTitle = cards[0]?.clinicName || 'Clinic Waiting Room';
+
   return (
     <div className="min-h-screen bg-slate-950 p-6 text-white">
-      <header className="mb-8 flex items-center justify-between border-b border-slate-800 pb-5">
+      <header className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
         <div className="flex items-center gap-4">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-500 text-slate-950">
             <Stethoscope className="h-7 w-7" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Lanka Care Medical Centre</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{clinicTitle}</h1>
             <p className="text-sm text-slate-400">
               Live Waiting Room Display · Please scan your booking QR at reception upon arrival
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 font-mono text-xl font-semibold text-teal-400">
-          <Clock className="h-5 w-5" /> {now || '--:--:--'}
+
+        <div className="flex flex-wrap items-center gap-2">
+          {branches.length > 1 && (
+            <select
+              value={branchFilter}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200"
+            >
+              <option value="ALL">All Branches</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !chimeEnabled;
+              setChimeEnabled(next);
+              if (next) playHospitalChime();
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold ${
+              chimeEnabled
+                ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                : 'bg-slate-900 text-slate-400 border border-slate-800'
+            }`}
+          >
+            {chimeEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            Chime {chimeEnabled ? 'ON' : 'OFF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setVoiceEnabled((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold ${
+              voiceEnabled
+                ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'
+                : 'bg-slate-900 text-slate-400 border border-slate-800'
+            }`}
+          >
+            {voiceEnabled ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+            Voice {voiceEnabled ? 'ON' : 'OFF'}
+          </button>
+          <div className="flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 font-mono text-xl font-semibold text-teal-400">
+            <Clock className="h-5 w-5" /> {now || '--:--:--'}
+          </div>
         </div>
       </header>
 
-      {cards.length === 0 ? (
+      {visibleCards.length === 0 ? (
         <div className="rounded-3xl border border-slate-800 bg-slate-900/60 p-16 text-center text-slate-400">
           No active doctor sessions at the moment.
         </div>
       ) : (
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {cards.map((card) => (
+          {visibleCards.map((card) => (
             <div
               key={card.sessionId}
               className="flex flex-col justify-between rounded-3xl border border-slate-800 bg-slate-900 p-6 shadow-lg"
@@ -121,7 +264,9 @@ export default function WaitingRoomTvPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h2 className="text-xl font-bold text-white">{card.doctorName}</h2>
-                    <p className="text-sm text-teal-400">{card.specialty}</p>
+                    <p className="text-sm text-teal-400">
+                      {card.specialty} · {card.branchName}
+                    </p>
                   </div>
                   <span className="rounded-full bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-300">
                     {card.status}
@@ -170,4 +315,3 @@ export default function WaitingRoomTvPage() {
     </div>
   );
 }
-

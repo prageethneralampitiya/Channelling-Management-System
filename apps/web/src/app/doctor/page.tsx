@@ -3,11 +3,24 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { io, Socket } from 'socket.io-client';
-import { BellRing, CheckCircle, LogOut, Play, SkipForward } from 'lucide-react';
+import {
+  BellRing,
+  CheckCircle,
+  CheckCircle2,
+  Clock,
+  LogOut,
+  PauseCircle,
+  Play,
+  PlayCircle,
+  RotateCcw,
+  SkipForward,
+  UserX,
+  XCircle,
+} from 'lucide-react';
 import { apiFetch, clearAuthSession, WS_BASE } from '@/lib/api';
 import { AuthGuard } from '@/components/AuthGuard';
 
-const DOCTOR_ALLOWED_ROLES = ['DOCTOR', 'CLINIC_OWNER', 'BRANCH_MANAGER'];
+const DOCTOR_ALLOWED_ROLES = ['DOCTOR', 'CLINIC_OWNER'];
 
 function compareWaitingPriority(
   a: { manualOrder?: number | null; queueNumber: number },
@@ -33,6 +46,14 @@ function DoctorPortalContent() {
   const socketRef = useRef<Socket | null>(null);
   const sessionIdRef = useRef<string>('');
 
+  async function loadSessions() {
+    const list = await apiFetch<any[]>('/sessions');
+    setSessions(list);
+    if (list.length > 0 && (!sessionIdRef.current || !list.some((s) => s.id === sessionIdRef.current))) {
+      setSessionId(list[0].id);
+    }
+  }
+
   async function loadQueue(id: string) {
     if (!id) return;
     const data = await apiFetch(`/queue/session/${id}`);
@@ -40,12 +61,7 @@ function DoctorPortalContent() {
   }
 
   useEffect(() => {
-    apiFetch<any[]>('/sessions')
-      .then((list) => {
-        setSessions(list);
-        if (list.length > 0) setSessionId(list[0].id);
-      })
-      .catch((err) => setNotice(err.message));
+    loadSessions().catch((err) => setNotice(err.message));
   }, []);
 
   useEffect(() => {
@@ -63,9 +79,22 @@ function DoctorPortalContent() {
     });
 
     socket.on('queue:updated', (payload: any) => {
-      if (payload?.session?.id === sessionIdRef.current) {
+      if (!payload?.session?.id) return;
+      if (payload.session.id === sessionIdRef.current) {
         setQueueData(payload);
       }
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === payload.session.id
+            ? {
+                ...s,
+                status: payload.session.status,
+                delayMinutes: payload.session.delayMinutes,
+                actualArrivalTime: payload.session.actualArrivalTime ?? s.actualArrivalTime,
+              }
+            : s,
+        ),
+      );
     });
 
     return () => {
@@ -87,6 +116,8 @@ function DoctorPortalContent() {
     }
   }, [sessionId]);
 
+  const activeSession =
+    queueData?.session || sessions.find((s) => s.id === sessionId) || null;
   const entries: any[] = queueData?.entries ?? [];
   const activeEntry =
     entries.find((e) => e.status === 'IN_CONSULTATION') ??
@@ -95,10 +126,12 @@ function DoctorPortalContent() {
   const waitingList = entries
     .filter((e) => e.status === 'WAITING')
     .sort(compareWaitingPriority);
+  const skippedList = entries.filter((e) => e.status === 'SKIPPED');
   const notArrivedList = entries.filter((e) => e.status === 'BOOKED');
   const completedCount = entries.filter((e) => e.status === 'COMPLETED').length;
 
   async function callNext() {
+    if (!sessionId) return;
     try {
       setNotice('');
       await apiFetch(`/queue/session/${sessionId}/call-next`, { method: 'POST' });
@@ -108,9 +141,32 @@ function DoctorPortalContent() {
     }
   }
 
-  async function actionEntry(id: string, action: 'start' | 'complete' | 'skip') {
-    await apiFetch(`/queue/${id}/${action}`, { method: 'POST' });
-    await loadQueue(sessionId);
+  async function actionEntry(id: string, action: 'start' | 'complete' | 'skip' | 'recall' | 'no-show') {
+    try {
+      setNotice('');
+      await apiFetch(`/queue/${id}/${action}`, { method: 'POST' });
+      await loadQueue(sessionId);
+    } catch (err: any) {
+      setNotice(err.message);
+    }
+  }
+
+  async function updateSession(patch: {
+    status?: string;
+    delayMinutes?: number;
+    markArrived?: boolean;
+  }) {
+    if (!sessionId) return;
+    try {
+      setNotice('');
+      await apiFetch(`/sessions/${sessionId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      await Promise.all([loadSessions(), loadQueue(sessionId)]);
+    } catch (err: any) {
+      setNotice(err.message);
+    }
   }
 
   return (
@@ -121,9 +177,14 @@ function DoctorPortalContent() {
             <h1 className="text-lg font-bold text-slate-900">Doctor Console</h1>
             <p className="text-xs text-slate-500">Live Arrival-Aware Queue &amp; Consultation Control</p>
           </div>
-          <Link href="/login" onClick={clearAuthSession} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white">
-            <LogOut className="h-4 w-4" /> Logout
-          </Link>
+          <div className="flex items-center gap-2 text-sm">
+            <Link href="/admin" className="rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100">
+              Admin Portal
+            </Link>
+            <Link href="/login" onClick={clearAuthSession} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white">
+              <LogOut className="h-4 w-4" /> Logout
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -133,6 +194,92 @@ function DoctorPortalContent() {
             {notice}
           </div>
         )}
+
+        {/* Session Switcher & Controls */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-[260px] flex-1">
+              <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Active Session
+              </label>
+              <select
+                value={sessionId}
+                onChange={(e) => setSessionId(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+              >
+                {sessions.length === 0 ? (
+                  <option value="">No sessions scheduled</option>
+                ) : (
+                  sessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.doctor?.fullName ? `${s.doctor.fullName} — ` : ''}
+                      {s.label} ({new Date(s.sessionDate).toLocaleDateString()}) [{s.status}]
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            {activeSession && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {activeSession.actualArrivalTime ? (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-3 py-2 font-semibold text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Arrived{' '}
+                    {new Date(activeSession.actualArrivalTime).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => updateSession({ markArrived: true })}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Mark Arrived
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSession({ delayMinutes: (activeSession.delayMinutes || 0) + 15 })
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  <Clock className="h-3.5 w-3.5" /> +15m Delay ({activeSession.delayMinutes || 0}m)
+                </button>
+                {activeSession.status === 'PAUSED' ? (
+                  <button
+                    type="button"
+                    onClick={() => updateSession({ status: 'OPEN' })}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-3 py-2 font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <PlayCircle className="h-3.5 w-3.5" /> Resume
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => updateSession({ status: 'PAUSED' })}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-2 font-semibold text-slate-700 hover:bg-slate-200"
+                  >
+                    <PauseCircle className="h-3.5 w-3.5" /> Pause
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm('Close this session now?')) {
+                      updateSession({ status: 'CLOSED' });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  <XCircle className="h-3.5 w-3.5" /> Close
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
 
         <div className="grid gap-4 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -157,11 +304,12 @@ function DoctorPortalContent() {
 
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-base font-semibold text-slate-900">Current Patient</h2>
               <button
                 onClick={callNext}
-                className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-700"
+                disabled={!sessionId}
+                className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
               >
                 <BellRing className="h-4 w-4" /> Call Next Arrived Patient
               </button>
@@ -211,18 +359,80 @@ function DoctorPortalContent() {
             )}
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <h2 className="mb-3 text-base font-semibold text-slate-900">Arrived Queue (Priority Order)</h2>
-            <div className="space-y-2">
-              {waitingList.map((w) => (
-                <div key={w.id} className="flex items-center justify-between rounded-lg bg-emerald-50 px-3 py-2 text-sm">
-                  <span className="font-bold text-emerald-900">#{w.queueNumber}</span>
-                  <span className="text-slate-700">{w.patient.fullName}</span>
-                </div>
-              ))}
-              {waitingList.length === 0 && (
-                <p className="text-xs text-slate-500">No patients currently waiting.</p>
-              )}
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              <h2 className="mb-3 text-base font-semibold text-slate-900">
+                Arrived Queue (Priority Order)
+              </h2>
+              <div className="space-y-2">
+                {waitingList.map((w) => (
+                  <div
+                    key={w.id}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-emerald-900">#{w.queueNumber}</span>
+                      {w.manualOrder !== null && (
+                        <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                          Priority
+                        </span>
+                      )}
+                      <span className="text-slate-700">{w.patient.fullName}</span>
+                    </div>
+                    {w.estimatedTime && (
+                      <span className="text-[11px] text-emerald-700">
+                        ~
+                        {new Date(w.estimatedTime).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {waitingList.length === 0 && (
+                  <p className="text-xs text-slate-500">No patients currently waiting.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              <h2 className="mb-3 text-base font-semibold text-slate-900">
+                Skipped Patients ({skippedList.length})
+              </h2>
+              <div className="space-y-2">
+                {skippedList.map((s) => (
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-amber-900">#{s.queueNumber}</span>{' '}
+                      <span className="text-slate-700">{s.patient.fullName}</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => actionEntry(s.id, 'recall')}
+                        className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-1 font-semibold text-white hover:bg-blue-700"
+                      >
+                        <RotateCcw className="h-3 w-3" /> Recall
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => actionEntry(s.id, 'no-show')}
+                        className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-100"
+                        title="Mark No-Show"
+                      >
+                        <UserX className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {skippedList.length === 0 && (
+                  <p className="text-xs text-slate-500">No skipped patients.</p>
+                )}
+              </div>
             </div>
           </div>
         </div>

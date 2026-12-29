@@ -7,6 +7,7 @@ import {
   assertBranchAccess,
   assertDoctorSessionAccess,
 } from '../../common/utils/tenant-scope';
+import { toUtcDateOnly } from '../../common/utils/date-utils';
 
 function compareWaitingPriority(
   a: { manualOrder: number | null; queueNumber: number },
@@ -50,9 +51,13 @@ export class QueueService {
         appointment: {
           select: {
             id: true,
+            status: true,
             channelChitNumber: true,
             qrToken: true,
             bookingSource: true,
+            doctorFee: true,
+            clinicServiceFee: true,
+            discountAmount: true,
             totalPayable: true,
             payments: { select: { amount: true, status: true, method: true } },
           },
@@ -211,6 +216,10 @@ export class QueueService {
     assertBranchAccess(actor, entry.branchId);
     assertDoctorSessionAccess(actor, entry.session.doctorId);
 
+    if (entry.status === QueueStatus.COMPLETED || entry.status === QueueStatus.CANCELLED) {
+      throw new BadRequestException(`Cannot change status of a ${entry.status} queue entry`);
+    }
+
     const now = new Date();
     const updated = await this.prisma.$transaction(async (tx) => {
       const data: any = { status: targetStatus };
@@ -219,8 +228,32 @@ export class QueueService {
         data.arrivedAt = now;
         data.checkedInVia = CheckInMethod.MANUAL;
       }
+      if (targetStatus === QueueStatus.WAITING) {
+        await tx.appointment.update({
+          where: { id: entry.appointmentId },
+          data: { status: 'CHECKED_IN' },
+        });
+      }
       if (targetStatus === QueueStatus.CALLED) {
         data.calledAt = now;
+        if (
+          entry.session.status === SessionStatus.OPEN ||
+          entry.session.status === SessionStatus.SCHEDULED
+        ) {
+          await tx.doctorSession.update({
+            where: { id: entry.sessionId },
+            data: {
+              status: SessionStatus.IN_PROGRESS,
+              actualStartTime: entry.session.actualStartTime ?? now,
+            },
+          });
+        }
+      }
+      if (targetStatus === QueueStatus.NO_SHOW) {
+        await tx.appointment.update({
+          where: { id: entry.appointmentId },
+          data: { status: 'NO_SHOW' },
+        });
       }
       if (targetStatus === QueueStatus.IN_CONSULTATION) {
         data.startedAt = now;
@@ -317,21 +350,38 @@ export class QueueService {
 
     assertBranchAccess(user, entry.branchId);
 
-    const updated = await this.prisma.queueEntry.update({
-      where: { id: queueEntryId },
-      data: { manualOrder },
-    });
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (manualOrder !== null) {
+        await tx.queueEntry.updateMany({
+          where: {
+            sessionId: entry.sessionId,
+            tenantId,
+            status: QueueStatus.WAITING,
+            id: { not: queueEntryId },
+            manualOrder: { gte: manualOrder },
+          },
+          data: { manualOrder: { increment: 1 } },
+        });
+      }
 
-    await this.prisma.auditLog.create({
-      data: {
-        tenantId,
-        actorId: user.userId,
-        action: 'QUEUE_REORDERED',
-        entityType: 'QueueEntry',
-        entityId: queueEntryId,
-        beforeData: { manualOrder: entry.manualOrder },
-        afterData: { manualOrder },
-      },
+      const result = await tx.queueEntry.update({
+        where: { id: queueEntryId },
+        data: { manualOrder },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          tenantId,
+          actorId: user.userId,
+          action: 'QUEUE_REORDERED',
+          entityType: 'QueueEntry',
+          entityId: queueEntryId,
+          beforeData: { manualOrder: entry.manualOrder },
+          afterData: { manualOrder },
+        },
+      });
+
+      return result;
     });
 
     await this.recalculateAndBroadcast(tenantId, entry.branchId, entry.sessionId);
@@ -387,8 +437,7 @@ export class QueueService {
    * Never exposes full patient names or mobile numbers — only queue numbers & session status.
    */
   async getPublicTvBoard(tenantSlug = 'lanka-care-medical') {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = toUtcDateOnly();
 
     const sessions = await this.prisma.doctorSession.findMany({
       where: {
@@ -397,13 +446,14 @@ export class QueueService {
         status: { in: [SessionStatus.OPEN, SessionStatus.IN_PROGRESS, SessionStatus.PAUSED] },
       },
       include: {
+        tenant: { select: { name: true } },
         doctor: {
           select: {
             fullName: true,
             specialties: { include: { specialty: { select: { name: true } } } },
           },
         },
-        branch: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true, code: true } },
         queueEntries: {
           where: {
             status: {
@@ -434,7 +484,9 @@ export class QueueService {
 
       return {
         sessionId: s.id,
+        clinicName: s.tenant.name,
         branchId: s.branch.id,
+        branchCode: s.branch.code,
         branchName: s.branch.name,
         doctorName: s.doctor.fullName,
         specialty: s.doctor.specialties[0]?.specialty.name ?? 'Consultant',

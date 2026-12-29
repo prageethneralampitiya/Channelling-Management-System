@@ -9,7 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { IsDateString, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { OnlinePaymentPolicy, RoleCode, SessionStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
@@ -23,6 +23,7 @@ import {
   getBranchFilter,
   resolveTenantId,
 } from '../../common/utils/tenant-scope';
+import { toUtcDateOnly } from '../../common/utils/date-utils';
 
 class CreateSessionDto {
   @IsString()
@@ -71,6 +72,14 @@ class UpdateSessionStatusDto {
   @IsInt()
   @Min(0)
   delayMinutes?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  markArrived?: boolean;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
 }
 
 @Controller('sessions')
@@ -83,8 +92,7 @@ export class SessionsController {
   // Public endpoint for patient online booking portal
   @Get('public')
   findPublicSessions(@Query('tenantSlug') tenantSlug = 'lanka-care-medical') {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = toUtcDateOnly();
 
     return this.prisma.doctorSession.findMany({
       where: {
@@ -127,8 +135,7 @@ export class SessionsController {
           ] as RoleCode[]
         ).includes(r),
       );
-    const targetDate = date ? new Date(date) : new Date();
-    targetDate.setHours(0, 0, 0, 0);
+    const targetDate = toUtcDateOnly(date);
 
     return this.prisma.doctorSession.findMany({
       where: {
@@ -174,7 +181,7 @@ export class SessionsController {
         branchId: dto.branchId,
         doctorId: dto.doctorId,
         label: dto.label ?? 'General Session',
-        sessionDate: new Date(dto.sessionDate),
+        sessionDate: toUtcDateOnly(dto.sessionDate),
         arrivalTime: new Date(dto.arrivalTime),
         expectedStartTime: new Date(dto.expectedStartTime),
         sessionEndTime: new Date(dto.sessionEndTime),
@@ -210,6 +217,10 @@ export class SessionsController {
       data: {
         status: dto.status ?? existing.status,
         delayMinutes: dto.delayMinutes ?? existing.delayMinutes,
+        actualArrivalTime: dto.markArrived
+          ? existing.actualArrivalTime ?? new Date()
+          : existing.actualArrivalTime,
+        notes: dto.notes !== undefined ? dto.notes : existing.notes,
         actualStartTime:
           dto.status === SessionStatus.IN_PROGRESS && !existing.actualStartTime
             ? new Date()

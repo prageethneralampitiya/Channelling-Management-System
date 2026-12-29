@@ -7,9 +7,10 @@ import { Lock, Stethoscope } from 'lucide-react';
 import { apiFetch, setAuthSession } from '@/lib/api';
 
 const DEMO_ACCOUNTS = [
-  { label: 'Clinic Owner', email: 'owner@lankacare.lk', route: '/owner' },
-  { label: 'Receptionist', email: 'reception@lankacare.lk', route: '/reception' },
-  { label: 'Doctor (Dr. Pereira)', email: 'pereira@lankacare.lk', route: '/doctor' },
+  { label: 'Super Admin', email: 'superadmin@cms.lk' },
+  { label: 'Clinic Owner', email: 'owner@lankacare.lk' },
+  { label: 'Receptionist', email: 'reception@lankacare.lk' },
+  { label: 'Doctor', email: 'pereira@lankacare.lk' },
 ];
 
 export default function LoginPage() {
@@ -30,8 +31,8 @@ export default function LoginPage() {
       });
       setAuthSession(data.accessToken, data.user);
       const roles: string[] = data.user.roles || [];
-      if (roles.includes('CLINIC_OWNER') || roles.includes('SUPER_ADMIN')) {
-        router.push('/owner');
+      if (roles.includes('SUPER_ADMIN') || roles.includes('CLINIC_OWNER')) {
+        router.push('/admin');
       } else if (roles.includes('DOCTOR')) {
         router.push('/doctor');
       } else {

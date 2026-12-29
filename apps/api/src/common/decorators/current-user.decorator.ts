@@ -9,12 +9,19 @@ export interface AuthUser {
   roles: RoleCode[];
   branchIds: string[];
   doctorId?: string | null;
+  requestedTenantId?: string;
 }
 
 export const CurrentUser = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): AuthUser => {
     const request = ctx.switchToHttp().getRequest();
-    return request.user;
+    const rawHeader = request.headers?.['x-tenant-id'];
+    const requestedTenantId =
+      typeof rawHeader === 'string' && rawHeader.trim() ? rawHeader.trim() : undefined;
+    return {
+      ...request.user,
+      requestedTenantId,
+    };
   },
 );
 

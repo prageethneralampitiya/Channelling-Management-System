@@ -62,7 +62,6 @@ export class ReceiptsController {
         },
         payments: {
           orderBy: { createdAt: 'desc' },
-          take: 1,
         },
       },
     });
@@ -74,6 +73,28 @@ export class ReceiptsController {
     assertBranchAccess(user, appointment.branchId);
 
     const latestPayment = appointment.payments[0] ?? null;
+    const totalPaid = appointment.payments
+      .filter((p) => p.status === 'PAID' || p.status === 'PARTIALLY_PAID')
+      .reduce((sum, p) => sum + Number(p.amount), 0);
+    const totalPayable = Number(appointment.totalPayable);
+    const balanceDue = Math.max(0, totalPayable - totalPaid);
+    const derivedPaymentStatus =
+      balanceDue <= 0 && totalPaid > 0
+        ? 'PAID'
+        : totalPaid > 0 && balanceDue > 0
+          ? 'PARTIALLY_PAID'
+          : latestPayment?.status ?? 'PENDING';
+
+    const printer = await this.prisma.printerSetting.findFirst({
+      where: { tenantId, branchId: appointment.branchId },
+      orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],
+      select: {
+        name: true,
+        paperWidthMm: true,
+        bridgeUrl: true,
+        connectionType: true,
+      },
+    });
 
     // Check if a receipt of this type already exists for this appointment -> increment printCount (DUPLICATE)
     const existing = await this.prisma.receipt.findFirst({
@@ -145,9 +166,12 @@ export class ReceiptsController {
       doctorFee: Number(appointment.doctorFee),
       clinicServiceFee: Number(appointment.clinicServiceFee),
       discountAmount: Number(appointment.discountAmount),
-      totalPayable: Number(appointment.totalPayable),
-      paymentStatus: latestPayment?.status ?? 'PENDING',
+      totalPayable,
+      paidAmount: totalPaid,
+      balanceDue,
+      paymentStatus: derivedPaymentStatus,
       paymentMethod: latestPayment?.method ?? 'PAY_AT_RECEPTION',
+      printer,
     };
   }
 }
