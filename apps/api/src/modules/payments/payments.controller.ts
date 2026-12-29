@@ -2,7 +2,6 @@ import {
   BadRequestException,
   Body,
   Controller,
-  ForbiddenException,
   Get,
   NotFoundException,
   Post,
@@ -11,10 +10,16 @@ import {
 import { IsEnum, IsNumber, IsString, Min } from 'class-validator';
 import { AllocationType, PaymentMethod, PaymentStatus, RoleCode } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { QueueService } from '../queue/queue.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
+import {
+  assertBranchAccess,
+  getBranchFilter,
+  resolveTenantId,
+} from '../../common/utils/tenant-scope';
 
 class RecordPaymentDto {
   @IsString()
@@ -39,21 +44,36 @@ class RefundPaymentDto {
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('payments')
 export class PaymentsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly queueService: QueueService,
+  ) {}
 
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.ACCOUNTANT, RoleCode.CASHIER)
   @Get('summary')
   async getFinancialSummary(@CurrentUser() user: AuthUser) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
+    const tenantId = await resolveTenantId(user, this.prisma);
+    const branchFilter = getBranchFilter(user);
 
     const [allocations, refunds] = await Promise.all([
       this.prisma.paymentAllocation.groupBy({
         by: ['type'],
-        where: { payment: { tenantId: user.tenantId, status: PaymentStatus.PAID } },
+        where: {
+          payment: {
+            tenantId,
+            status: {
+              in: [PaymentStatus.PAID, PaymentStatus.PARTIALLY_PAID, PaymentStatus.REFUNDED],
+            },
+            ...(branchFilter ? { branchId: branchFilter } : {}),
+          },
+        },
         _sum: { amount: true },
       }),
       this.prisma.refund.aggregate({
-        where: { tenantId: user.tenantId },
+        where: {
+          tenantId,
+          ...(branchFilter ? { payment: { branchId: branchFilter } } : {}),
+        },
         _sum: { amount: true },
       }),
     ]);
@@ -79,19 +99,20 @@ export class PaymentsController {
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.CASHIER)
   @Post()
   async recordPayment(@CurrentUser() user: AuthUser, @Body() dto: RecordPaymentDto) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
+    const tenantId = await resolveTenantId(user, this.prisma);
     const appointment = await this.prisma.appointment.findFirst({
-      where: { id: dto.appointmentId, tenantId: user.tenantId },
+      where: { id: dto.appointmentId, tenantId },
       include: { payments: { where: { status: PaymentStatus.PAID } } },
     });
     if (!appointment) throw new NotFoundException('Appointment not found');
+    assertBranchAccess(user, appointment.branchId);
     if (appointment.payments.length > 0) {
       throw new BadRequestException('Payment has already been collected for this appointment');
     }
 
-    return this.prisma.payment.create({
+    const payment = await this.prisma.payment.create({
       data: {
-        tenantId: user.tenantId,
+        tenantId,
         branchId: appointment.branchId,
         appointmentId: appointment.id,
         amount: appointment.totalPayable,
@@ -107,21 +128,52 @@ export class PaymentsController {
       },
       include: { allocations: true },
     });
+
+    await this.queueService.recalculateAndBroadcast(
+      tenantId,
+      appointment.branchId,
+      appointment.sessionId,
+    );
+
+    return payment;
   }
 
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.CASHIER)
   @Post('refund')
   async refund(@CurrentUser() user: AuthUser, @Body() dto: RefundPaymentDto) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
+    const tenantId = await resolveTenantId(user, this.prisma);
     const payment = await this.prisma.payment.findFirst({
-      where: { id: dto.paymentId, tenantId: user.tenantId },
+      where: { id: dto.paymentId, tenantId },
+      include: {
+        refunds: true,
+        appointment: { select: { sessionId: true } },
+      },
     });
     if (!payment) throw new NotFoundException('Payment not found');
+    assertBranchAccess(user, payment.branchId);
 
-    return this.prisma.$transaction(async (tx) => {
+    if (
+      payment.status === PaymentStatus.VOIDED ||
+      payment.status === PaymentStatus.PENDING
+    ) {
+      throw new BadRequestException('Only paid payments can be refunded');
+    }
+
+    const alreadyRefunded = payment.refunds.reduce((sum, r) => sum + Number(r.amount), 0);
+    const remaining = Number(payment.amount) - alreadyRefunded;
+    if (remaining <= 0) {
+      throw new BadRequestException('Payment has already been fully refunded');
+    }
+    if (dto.amount > remaining) {
+      throw new BadRequestException(
+        `Refund amount exceeds remaining refundable balance (LKR ${remaining})`,
+      );
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
       const refund = await tx.refund.create({
         data: {
-          tenantId: user.tenantId!,
+          tenantId,
           paymentId: payment.id,
           amount: dto.amount,
           reason: dto.reason,
@@ -129,19 +181,40 @@ export class PaymentsController {
         },
       });
 
+      const isFullyRefunded = alreadyRefunded + dto.amount >= Number(payment.amount);
+      if (isFullyRefunded) {
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: { status: PaymentStatus.REFUNDED },
+        });
+      }
+
       await tx.auditLog.create({
         data: {
-          tenantId: user.tenantId,
+          tenantId,
           actorId: user.userId,
           action: 'PAYMENT_REFUNDED',
           entityType: 'Payment',
           entityId: payment.id,
-          afterData: { refundId: refund.id, amount: dto.amount, reason: dto.reason },
+          afterData: {
+            refundId: refund.id,
+            amount: dto.amount,
+            reason: dto.reason,
+            fullyRefunded: isFullyRefunded,
+          },
         },
       });
 
       return refund;
     });
+
+    await this.queueService.recalculateAndBroadcast(
+      tenantId,
+      payment.branchId,
+      payment.appointment.sessionId,
+    );
+
+    return result;
   }
 }
 

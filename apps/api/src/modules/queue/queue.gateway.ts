@@ -24,6 +24,14 @@ export class QueueGateway {
     return { joined: `branch:${branchId}` };
   }
 
+  @SubscribeMessage('join-tenant')
+  handleJoinTenant(@MessageBody() tenantSlug: string, @ConnectedSocket() client: Socket) {
+    if (tenantSlug) {
+      client.join(`tenant:${tenantSlug}`);
+    }
+    return { joined: `tenant:${tenantSlug}` };
+  }
+
   @SubscribeMessage('join-session')
   handleJoinSession(@MessageBody() sessionId: string, @ConnectedSocket() client: Socket) {
     if (sessionId) {
@@ -32,9 +40,25 @@ export class QueueGateway {
     return { joined: `session:${sessionId}` };
   }
 
-  broadcastSessionUpdate(branchId: string, sessionId: string, payload: unknown) {
+  @SubscribeMessage('leave-session')
+  handleLeaveSession(@MessageBody() sessionId: string, @ConnectedSocket() client: Socket) {
+    if (sessionId) {
+      client.leave(`session:${sessionId}`);
+    }
+    return { left: `session:${sessionId}` };
+  }
+
+  broadcastSessionUpdate(
+    branchId: string,
+    sessionId: string,
+    payload: unknown,
+    tenantSlug?: string,
+  ) {
     this.server.to(`session:${sessionId}`).emit('queue:updated', payload);
     this.server.to(`branch:${branchId}`).emit('tv:updated', payload);
+    if (tenantSlug) {
+      this.server.to(`tenant:${tenantSlug}`).emit('tv:updated', payload);
+    }
   }
 }
 

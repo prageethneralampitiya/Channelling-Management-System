@@ -1,4 +1,5 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+export const WS_BASE = process.env.NEXT_PUBLIC_WS_URL || 'http://localhost:4000';
 
 export function getToken(): string | null {
   if (typeof window === 'undefined') return null;
@@ -48,6 +49,9 @@ export async function apiFetch<T = any>(
   });
 
   if (!res.ok) {
+    if (res.status === 401 && path !== '/auth/login') {
+      clearAuthSession();
+    }
     const errBody = await res.json().catch(() => ({}));
     throw new Error(errBody.message || `Request failed (${res.status})`);
   }

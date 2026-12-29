@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -12,10 +11,12 @@ import {
 import { IsInt, IsOptional, IsString } from 'class-validator';
 import { QueueStatus, RoleCode } from '@prisma/client';
 import { QueueService } from './queue.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
+import { resolveTenantId } from '../../common/utils/tenant-scope';
 
 class QrCheckInDto {
   @IsString()
@@ -30,7 +31,10 @@ class ReorderDto {
 
 @Controller('queue')
 export class QueueController {
-  constructor(private readonly queueService: QueueService) {}
+  constructor(
+    private readonly queueService: QueueService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   @Get('tv/public')
   getTvBoard(@Query('tenantSlug') tenantSlug = 'lanka-care-medical') {
@@ -39,81 +43,81 @@ export class QueueController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Get('session/:sessionId')
-  getSessionQueue(@CurrentUser() user: AuthUser, @Param('sessionId') sessionId: string) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.getSessionQueue(user.tenantId, sessionId);
+  async getSessionQueue(@CurrentUser() user: AuthUser, @Param('sessionId') sessionId: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.getSessionQueue(tenantId, sessionId, user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
   @Post('checkin-qr')
-  checkInByQr(@CurrentUser() user: AuthUser, @Body() dto: QrCheckInDto) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.checkInByQr(user.tenantId, dto.qrToken, user.userId);
+  async checkInByQr(@CurrentUser() user: AuthUser, @Body() dto: QrCheckInDto) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.checkInByQr(tenantId, dto.qrToken, user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.DOCTOR)
   @Post('session/:sessionId/call-next')
-  callNext(@CurrentUser() user: AuthUser, @Param('sessionId') sessionId: string) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.callNextPatient(user.tenantId, sessionId, user.userId);
+  async callNext(@CurrentUser() user: AuthUser, @Param('sessionId') sessionId: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.callNextPatient(tenantId, sessionId, user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.DOCTOR)
   @Post(':id/checkin')
-  manualCheckIn(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.transitionStatus(user.tenantId, id, QueueStatus.WAITING, user);
+  async manualCheckIn(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.transitionStatus(tenantId, id, QueueStatus.WAITING, user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.DOCTOR)
   @Post(':id/call')
-  call(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.transitionStatus(user.tenantId, id, QueueStatus.CALLED, user);
+  async call(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.transitionStatus(tenantId, id, QueueStatus.CALLED, user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.DOCTOR)
   @Post(':id/start')
-  start(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.transitionStatus(user.tenantId, id, QueueStatus.IN_CONSULTATION, user);
+  async start(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.transitionStatus(tenantId, id, QueueStatus.IN_CONSULTATION, user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.DOCTOR)
   @Post(':id/complete')
-  complete(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.transitionStatus(user.tenantId, id, QueueStatus.COMPLETED, user);
+  async complete(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.transitionStatus(tenantId, id, QueueStatus.COMPLETED, user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.DOCTOR)
   @Post(':id/skip')
-  skip(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.transitionStatus(user.tenantId, id, QueueStatus.SKIPPED, user);
+  async skip(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.transitionStatus(tenantId, id, QueueStatus.SKIPPED, user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.DOCTOR)
   @Post(':id/recall')
-  recall(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.transitionStatus(user.tenantId, id, QueueStatus.CALLED, user);
+  async recall(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.transitionStatus(tenantId, id, QueueStatus.CALLED, user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
   @Patch(':id/reorder')
-  reorder(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReorderDto) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.queueService.reorderEntry(user.tenantId, id, dto.manualOrder, user.userId);
+  async reorder(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReorderDto) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.queueService.reorderEntry(tenantId, id, dto.manualOrder, user);
   }
 }
 

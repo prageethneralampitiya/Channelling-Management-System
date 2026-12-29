@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -13,10 +12,17 @@ import {
 import { IsDateString, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { OnlinePaymentPolicy, RoleCode, SessionStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { QueueService } from '../queue/queue.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
+import {
+  assertBranchAccess,
+  assertDoctorSessionAccess,
+  getBranchFilter,
+  resolveTenantId,
+} from '../../common/utils/tenant-scope';
 
 class CreateSessionDto {
   @IsString()
@@ -69,7 +75,10 @@ class UpdateSessionStatusDto {
 
 @Controller('sessions')
 export class SessionsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly queueService: QueueService,
+  ) {}
 
   // Public endpoint for patient online booking portal
   @Get('public')
@@ -103,17 +112,29 @@ export class SessionsController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Get()
-  findAll(@CurrentUser() user: AuthUser, @Query('date') date?: string) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
+  async findAll(@CurrentUser() user: AuthUser, @Query('date') date?: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    const branchFilter = getBranchFilter(user);
+    const isDoctorOnly =
+      user.roles.includes(RoleCode.DOCTOR) &&
+      !user.roles.some((r) =>
+        (
+          [
+            RoleCode.SUPER_ADMIN,
+            RoleCode.CLINIC_OWNER,
+            RoleCode.BRANCH_MANAGER,
+            RoleCode.RECEPTIONIST,
+          ] as RoleCode[]
+        ).includes(r),
+      );
     const targetDate = date ? new Date(date) : new Date();
     targetDate.setHours(0, 0, 0, 0);
 
     return this.prisma.doctorSession.findMany({
       where: {
-        tenantId: user.tenantId,
-        ...(user.roles.includes(RoleCode.DOCTOR) && user.doctorId
-          ? { doctorId: user.doctorId }
-          : {}),
+        tenantId,
+        ...(branchFilter ? { branchId: branchFilter } : {}),
+        ...(isDoctorOnly && user.doctorId ? { doctorId: user.doctorId } : {}),
         sessionDate: { gte: targetDate },
       },
       include: {
@@ -136,11 +157,20 @@ export class SessionsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
   @Post()
-  create(@CurrentUser() user: AuthUser, @Body() dto: CreateSessionDto) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    return this.prisma.doctorSession.create({
+  async create(@CurrentUser() user: AuthUser, @Body() dto: CreateSessionDto) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    assertBranchAccess(user, dto.branchId);
+
+    const [branch, doctor] = await Promise.all([
+      this.prisma.branch.findFirst({ where: { id: dto.branchId, tenantId }, select: { id: true } }),
+      this.prisma.doctor.findFirst({ where: { id: dto.doctorId, tenantId }, select: { id: true } }),
+    ]);
+    if (!branch) throw new NotFoundException('Branch not found in this tenant');
+    if (!doctor) throw new NotFoundException('Doctor not found in this tenant');
+
+    const created = await this.prisma.doctorSession.create({
       data: {
-        tenantId: user.tenantId,
+        tenantId,
         branchId: dto.branchId,
         doctorId: dto.doctorId,
         label: dto.label ?? 'General Session',
@@ -153,6 +183,9 @@ export class SessionsController {
         onlinePaymentPolicy: dto.onlinePaymentPolicy ?? OnlinePaymentPolicy.PAY_AT_RECEPTION,
       },
     });
+
+    await this.queueService.recalculateAndBroadcast(tenantId, created.branchId, created.id);
+    return created;
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -163,11 +196,14 @@ export class SessionsController {
     @Param('id') id: string,
     @Body() dto: UpdateSessionStatusDto,
   ) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
+    const tenantId = await resolveTenantId(user, this.prisma);
     const existing = await this.prisma.doctorSession.findFirst({
-      where: { id, tenantId: user.tenantId },
+      where: { id, tenantId },
     });
     if (!existing) throw new NotFoundException('Session not found');
+
+    assertBranchAccess(user, existing.branchId);
+    assertDoctorSessionAccess(user, existing.doctorId);
 
     const updated = await this.prisma.doctorSession.update({
       where: { id },
@@ -183,7 +219,7 @@ export class SessionsController {
 
     await this.prisma.auditLog.create({
       data: {
-        tenantId: user.tenantId,
+        tenantId,
         actorId: user.userId,
         action: 'SESSION_UPDATED',
         entityType: 'DoctorSession',
@@ -193,6 +229,7 @@ export class SessionsController {
       },
     });
 
+    await this.queueService.recalculateAndBroadcast(tenantId, updated.branchId, updated.id);
     return updated;
   }
 }

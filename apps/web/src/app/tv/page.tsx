@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { io } from 'socket.io-client';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { io, Socket } from 'socket.io-client';
 import { Clock, Stethoscope } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, WS_BASE } from '@/lib/api';
 
 interface TvCard {
   sessionId: string;
@@ -23,33 +23,69 @@ interface TvCard {
 export default function WaitingRoomTvPage() {
   const [cards, setCards] = useState<TvCard[]>([]);
   const [now, setNow] = useState('');
+  const [tenantSlug, setTenantSlug] = useState('lanka-care-medical');
+  const socketRef = useRef<Socket | null>(null);
+  const joinedBranchesRef = useRef<Set<string>>(new Set());
 
-  async function refreshBoard() {
+  const refreshBoard = useCallback(async (slug: string) => {
     try {
-      const data = await apiFetch<TvCard[]>('/queue/tv/public');
+      const data = await apiFetch<TvCard[]>(
+        `/queue/tv/public?tenantSlug=${encodeURIComponent(slug)}`,
+      );
       setCards(data);
     } catch {
       // Keep last known state on transient network hiccup
     }
-  }
+  }, []);
 
   useEffect(() => {
-    refreshBoard();
-    const poll = setInterval(refreshBoard, 5000);
+    const params = new URLSearchParams(window.location.search);
+    const slug = params.get('tenant') || 'lanka-care-medical';
+    setTenantSlug(slug);
+  }, []);
+
+  useEffect(() => {
+    refreshBoard(tenantSlug);
+    const poll = setInterval(() => refreshBoard(tenantSlug), 30000);
     const clock = setInterval(() => {
       setNow(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     }, 1000);
 
-    const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'http://localhost:5000';
-    const socket = io(wsUrl, { transports: ['websocket', 'polling'] });
-    socket.on('tv:updated', () => refreshBoard());
+    const socket = io(WS_BASE, { transports: ['websocket', 'polling'] });
+    socketRef.current = socket;
+    const joinedBranches = joinedBranchesRef.current;
+
+    const joinRooms = () => {
+      socket.emit('join-tenant', tenantSlug);
+      joinedBranches.forEach((branchId) => {
+        socket.emit('join-branch', branchId);
+      });
+    };
+
+    joinRooms();
+    socket.on('connect', joinRooms);
+    socket.on('tv:updated', () => refreshBoard(tenantSlug));
 
     return () => {
       clearInterval(poll);
       clearInterval(clock);
       socket.disconnect();
+      socketRef.current = null;
+      joinedBranches.clear();
     };
-  }, []);
+  }, [tenantSlug, refreshBoard]);
+
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!socket) return;
+    const uniqueBranchIds = Array.from(new Set(cards.map((c) => c.branchId).filter(Boolean)));
+    for (const branchId of uniqueBranchIds) {
+      if (!joinedBranchesRef.current.has(branchId)) {
+        joinedBranchesRef.current.add(branchId);
+        socket.emit('join-branch', branchId);
+      }
+    }
+  }, [cards]);
 
   return (
     <div className="min-h-screen bg-slate-950 p-6 text-white">

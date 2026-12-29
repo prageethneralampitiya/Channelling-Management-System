@@ -4,8 +4,11 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Building2, DollarSign, LogOut, Pencil, Plus, Stethoscope, X } from 'lucide-react';
 import { apiFetch, clearAuthSession, getStoredUser } from '@/lib/api';
+import { AuthGuard } from '@/components/AuthGuard';
 
-export default function OwnerDashboardPage() {
+const OWNER_ALLOWED_ROLES = ['CLINIC_OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT'];
+
+function OwnerDashboardContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [branches, setBranches] = useState<any[]>([]);
   const [doctors, setDoctors] = useState<any[]>([]);
@@ -430,5 +433,13 @@ export default function OwnerDashboardPage() {
         </div>
       </main>
     </div>
+  );
+}
+
+export default function OwnerDashboardPage() {
+  return (
+    <AuthGuard allowedRoles={OWNER_ALLOWED_ROLES}>
+      <OwnerDashboardContent />
+    </AuthGuard>
   );
 }

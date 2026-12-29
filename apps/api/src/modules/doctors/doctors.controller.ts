@@ -2,7 +2,6 @@ import {
   BadRequestException,
   Body,
   Controller,
-  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -18,6 +17,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
+import { resolveTenantId } from '../../common/utils/tenant-scope';
 
 class CreateDoctorDto {
   @IsString()
@@ -128,10 +128,10 @@ export class DoctorsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
-  findAll(@CurrentUser() user: AuthUser) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
+  async findAll(@CurrentUser() user: AuthUser) {
+    const tenantId = await resolveTenantId(user, this.prisma);
     return this.prisma.doctor.findMany({
-      where: { tenantId: user.tenantId },
+      where: { tenantId },
       include: {
         user: { select: { id: true, email: true, isActive: true } },
         specialties: { include: { specialty: true } },
@@ -144,8 +144,7 @@ export class DoctorsController {
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
   @Post()
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateDoctorDto) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    const tenantId = user.tenantId;
+    const tenantId = await resolveTenantId(user, this.prisma);
 
     return this.prisma.$transaction(async (tx) => {
       const targetBranchId =
@@ -234,8 +233,7 @@ export class DoctorsController {
     @Param('id') id: string,
     @Body() dto: UpdateDoctorDto,
   ) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    const tenantId = user.tenantId;
+    const tenantId = await resolveTenantId(user, this.prisma);
 
     const existing = await this.prisma.doctor.findFirst({
       where: { id, tenantId },

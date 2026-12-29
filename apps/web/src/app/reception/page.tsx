@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { io, Socket } from 'socket.io-client';
 import {
   QrCode,
   UserPlus,
@@ -18,8 +19,11 @@ import {
   Receipt,
   Banknote,
 } from 'lucide-react';
-import { apiFetch, clearAuthSession, getStoredUser } from '@/lib/api';
+import { apiFetch, clearAuthSession, getStoredUser, WS_BASE } from '@/lib/api';
 import { ThermalReceiptModal, ReceiptPayload } from '@/components/ThermalReceiptModal';
+import { AuthGuard } from '@/components/AuthGuard';
+
+const RECEPTION_ALLOWED_ROLES = ['CLINIC_OWNER', 'BRANCH_MANAGER', 'RECEPTIONIST', 'CASHIER'];
 
 function todayIsoDate() {
   const now = new Date();
@@ -29,13 +33,15 @@ function todayIsoDate() {
   return `${y}-${m}-${d}`;
 }
 
-export default function ReceptionPortalPage() {
+function ReceptionPortalContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [branches, setBranches] = useState<any[]>([]);
   const [doctors, setDoctors] = useState<any[]>([]);
   const [sessions, setSessions] = useState<any[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [queueData, setQueueData] = useState<any>(null);
+  const socketRef = useRef<Socket | null>(null);
+  const selectedSessionRef = useRef<string>('');
 
   const [qrInput, setQrInput] = useState('');
   const [patientName, setPatientName] = useState('');
@@ -87,8 +93,54 @@ export default function ReceptionPortalPage() {
   }, []);
 
   useEffect(() => {
-    if (selectedSessionId) {
-      loadQueue(selectedSessionId).catch((err) => setError(err.message));
+    selectedSessionRef.current = selectedSessionId;
+  }, [selectedSessionId]);
+
+  useEffect(() => {
+    const socket = io(WS_BASE, { transports: ['websocket', 'polling'] });
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      if (selectedSessionRef.current) {
+        socket.emit('join-session', selectedSessionRef.current);
+      }
+    });
+
+    socket.on('queue:updated', (payload: any) => {
+      if (!payload?.session?.id) return;
+      if (payload.session.id === selectedSessionRef.current) {
+        setQueueData(payload);
+      }
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === payload.session.id
+            ? {
+                ...s,
+                status: payload.session.status,
+                delayMinutes: payload.session.delayMinutes,
+                bookedCount: payload.session.bookedCount,
+              }
+            : s,
+        ),
+      );
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!selectedSessionId) return;
+    loadQueue(selectedSessionId).catch((err) => setError(err.message));
+
+    const socket = socketRef.current;
+    if (socket) {
+      socket.emit('join-session', selectedSessionId);
+      return () => {
+        socket.emit('leave-session', selectedSessionId);
+      };
     }
   }, [selectedSessionId]);
 
@@ -749,5 +801,13 @@ export default function ReceptionPortalPage() {
         onClose={() => setActiveReceipt(null)}
       />
     </div>
+  );
+}
+
+export default function ReceptionPortalPage() {
+  return (
+    <AuthGuard allowedRoles={RECEPTION_ALLOWED_ROLES}>
+      <ReceptionPortalContent />
+    </AuthGuard>
   );
 }

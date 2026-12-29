@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  ForbiddenException,
   NotFoundException,
   Post,
   UseGuards,
@@ -13,6 +12,11 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
+import { assertBranchAccess, resolveTenantId } from '../../common/utils/tenant-scope';
+import {
+  generateNextReceiptNumber,
+  retryOnUniqueConflict,
+} from '../../common/utils/code-generator';
 
 class IssueReceiptDto {
   @IsString()
@@ -30,8 +34,7 @@ export class ReceiptsController {
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.CASHIER)
   @Post('issue')
   async issueReceipt(@CurrentUser() user: AuthUser, @Body() dto: IssueReceiptDto) {
-    if (!user.tenantId) throw new ForbiddenException('Tenant scope required');
-    const tenantId = user.tenantId;
+    const tenantId = await resolveTenantId(user, this.prisma);
 
     const appointment = await this.prisma.appointment.findFirst({
       where: { id: dto.appointmentId, tenantId },
@@ -68,6 +71,8 @@ export class ReceiptsController {
       throw new NotFoundException('Appointment not found');
     }
 
+    assertBranchAccess(user, appointment.branchId);
+
     const latestPayment = appointment.payments[0] ?? null;
 
     // Check if a receipt of this type already exists for this appointment -> increment printCount (DUPLICATE)
@@ -89,22 +94,25 @@ export class ReceiptsController {
         },
       });
     } else {
-      const count = await this.prisma.receipt.count({
-        where: { branchId: appointment.branchId, type: dto.type },
-      });
-      const prefix = dto.type === ReceiptType.CHANNELING_CHIT ? 'CHT' : 'RCP';
-      const receiptNumber = `${prefix}-${appointment.branch.code}-${String(count + 1).padStart(5, '0')}`;
+      receipt = await retryOnUniqueConflict(async () => {
+        const receiptNumber = await generateNextReceiptNumber(
+          this.prisma,
+          appointment.branchId,
+          appointment.branch.code,
+          dto.type,
+        );
 
-      receipt = await this.prisma.receipt.create({
-        data: {
-          tenantId,
-          branchId: appointment.branchId,
-          appointmentId: appointment.id,
-          paymentId: latestPayment?.id ?? null,
-          receiptNumber,
-          type: dto.type,
-          printCount: 1,
-        },
+        return this.prisma.receipt.create({
+          data: {
+            tenantId,
+            branchId: appointment.branchId,
+            appointmentId: appointment.id,
+            paymentId: latestPayment?.id ?? null,
+            receiptNumber,
+            type: dto.type,
+            printCount: 1,
+          },
+        });
       });
     }
 

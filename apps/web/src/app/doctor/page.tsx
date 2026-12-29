@@ -1,15 +1,37 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { io, Socket } from 'socket.io-client';
 import { BellRing, CheckCircle, LogOut, Play, SkipForward } from 'lucide-react';
-import { apiFetch, clearAuthSession } from '@/lib/api';
+import { apiFetch, clearAuthSession, WS_BASE } from '@/lib/api';
+import { AuthGuard } from '@/components/AuthGuard';
 
-export default function DoctorPortalPage() {
+const DOCTOR_ALLOWED_ROLES = ['DOCTOR', 'CLINIC_OWNER', 'BRANCH_MANAGER'];
+
+function compareWaitingPriority(
+  a: { manualOrder?: number | null; queueNumber: number },
+  b: { manualOrder?: number | null; queueNumber: number },
+): number {
+  const aOrder = a.manualOrder ?? null;
+  const bOrder = b.manualOrder ?? null;
+  if (aOrder !== null && bOrder !== null) {
+    if (aOrder !== bOrder) return aOrder - bOrder;
+  } else if (aOrder !== null) {
+    return -1;
+  } else if (bOrder !== null) {
+    return 1;
+  }
+  return a.queueNumber - b.queueNumber;
+}
+
+function DoctorPortalContent() {
   const [sessions, setSessions] = useState<any[]>([]);
   const [sessionId, setSessionId] = useState('');
   const [queueData, setQueueData] = useState<any>(null);
   const [notice, setNotice] = useState('');
+  const socketRef = useRef<Socket | null>(null);
+  const sessionIdRef = useRef<string>('');
 
   async function loadQueue(id: string) {
     if (!id) return;
@@ -27,7 +49,42 @@ export default function DoctorPortalPage() {
   }, []);
 
   useEffect(() => {
-    if (sessionId) loadQueue(sessionId).catch((err) => setNotice(err.message));
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
+
+  useEffect(() => {
+    const socket = io(WS_BASE, { transports: ['websocket', 'polling'] });
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      if (sessionIdRef.current) {
+        socket.emit('join-session', sessionIdRef.current);
+      }
+    });
+
+    socket.on('queue:updated', (payload: any) => {
+      if (payload?.session?.id === sessionIdRef.current) {
+        setQueueData(payload);
+      }
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    loadQueue(sessionId).catch((err) => setNotice(err.message));
+
+    const socket = socketRef.current;
+    if (socket) {
+      socket.emit('join-session', sessionId);
+      return () => {
+        socket.emit('leave-session', sessionId);
+      };
+    }
   }, [sessionId]);
 
   const entries: any[] = queueData?.entries ?? [];
@@ -35,7 +92,9 @@ export default function DoctorPortalPage() {
     entries.find((e) => e.status === 'IN_CONSULTATION') ??
     entries.find((e) => e.status === 'CALLED') ??
     null;
-  const waitingList = entries.filter((e) => e.status === 'WAITING');
+  const waitingList = entries
+    .filter((e) => e.status === 'WAITING')
+    .sort(compareWaitingPriority);
   const notArrivedList = entries.filter((e) => e.status === 'BOOKED');
   const completedCount = entries.filter((e) => e.status === 'COMPLETED').length;
 
@@ -169,6 +228,14 @@ export default function DoctorPortalPage() {
         </div>
       </main>
     </div>
+  );
+}
+
+export default function DoctorPortalPage() {
+  return (
+    <AuthGuard allowedRoles={DOCTOR_ALLOWED_ROLES}>
+      <DoctorPortalContent />
+    </AuthGuard>
   );
 }
 
