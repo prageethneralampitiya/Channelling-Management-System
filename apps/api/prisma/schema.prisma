@@ -1,0 +1,704 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum RoleCode {
+  SUPER_ADMIN
+  CLINIC_OWNER
+  BRANCH_MANAGER
+  RECEPTIONIST
+  CASHIER
+  DOCTOR
+  ACCOUNTANT
+  PATIENT
+}
+
+enum SettlementFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+enum SessionStatus {
+  SCHEDULED
+  OPEN
+  PAUSED
+  IN_PROGRESS
+  CLOSED
+  CANCELLED
+}
+
+enum OnlinePaymentPolicy {
+  FULL_PAYMENT
+  DEPOSIT
+  PAY_AT_RECEPTION
+}
+
+enum BookingSource {
+  RECEPTION
+  WALK_IN
+  ONLINE
+}
+
+enum AppointmentStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum QueueStatus {
+  BOOKED           // Reserved (online/reception), not yet arrived
+  WAITING          // Physically arrived (QR scan or walk-in), eligible for call
+  CALLED           // Called by doctor/reception
+  IN_CONSULTATION  // Currently with doctor
+  COMPLETED        // Consultation finished
+  SKIPPED          // Called, did not respond
+  CANCELLED        // Cancelled
+  NO_SHOW          // Did not attend
+}
+
+enum CheckInMethod {
+  QR_SCAN
+  WALK_IN
+  MANUAL
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  BANK_TRANSFER
+  ONLINE_GATEWAY
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  PARTIALLY_PAID
+  REFUNDED
+  VOIDED
+}
+
+enum AllocationType {
+  DOCTOR_FEE
+  CLINIC_SERVICE_CHARGE
+  DISCOUNT
+  GATEWAY_FEE
+}
+
+enum ReceiptType {
+  CHANNELING_CHIT
+  PAYMENT_RECEIPT
+}
+
+enum NotificationChannel {
+  SMS
+  WHATSAPP
+  EMAIL
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+// ============================================================================
+// MODULE 01: TENANTS (CLINICS) & BRANCHES
+// ============================================================================
+
+model Tenant {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  logoUrl     String?
+  phone       String?
+  email       String?
+  address     String?
+  currency    String   @default("LKR")
+  timezone    String   @default("Asia/Colombo")
+  isActive    Boolean  @default(true)
+  planCode    String   @default("SINGLE_CLINIC")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  branches          Branch[]
+  users             User[]
+  doctors           Doctor[]
+  specialties       Specialty[]
+  patients          Patient[]
+  doctorSchedules   DoctorSchedule[]
+  doctorSessions    DoctorSession[]
+  appointments      Appointment[]
+  queueEntries      QueueEntry[]
+  consultations     Consultation[]
+  feeConfigs        FeeConfig[]
+  payments          Payment[]
+  refunds           Refund[]
+  doctorSettlements DoctorSettlement[]
+  receipts          Receipt[]
+  dailyClosings     DailyClosing[]
+  notificationLogs  NotificationLog[]
+  auditLogs         AuditLog[]
+  clinicSettings    ClinicSetting[]
+  printerSettings   PrinterSetting[]
+}
+
+model Branch {
+  id                   String   @id @default(cuid())
+  tenantId             String
+  name                 String
+  code                 String
+  address              String?
+  phone                String?
+  email                String?
+  operatingHoursJson   Json?
+  defaultServiceCharge Decimal  @default(500.00) @db.Decimal(10, 2)
+  receiptHeader        String?
+  receiptFooter        String?
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userRoles       UserRole[]
+  doctorBranches  DoctorBranch[]
+  doctorSchedules DoctorSchedule[]
+  doctorSessions  DoctorSession[]
+  appointments    Appointment[]
+  queueEntries    QueueEntry[]
+  feeConfigs      FeeConfig[]
+  payments        Payment[]
+  receipts        Receipt[]
+  dailyClosings   DailyClosing[]
+  printerSettings PrinterSetting[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+// ============================================================================
+// RBAC: USERS, ROLES & PERMISSIONS
+// ============================================================================
+
+model User {
+  id           String    @id @default(cuid())
+  tenantId     String?   // Null only for platform-level SUPER_ADMIN
+  fullName     String
+  email        String    @unique
+  mobile       String?
+  passwordHash String
+  isActive     Boolean   @default(true)
+  twoFaEnabled Boolean   @default(false)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant         Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userRoles      UserRole[]
+  doctorProfile  Doctor?
+  auditLogs      AuditLog[]
+
+  @@index([tenantId])
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  code        RoleCode @unique
+  name        String
+  description String?
+
+  permissions RolePermission[]
+  userRoles   UserRole[]
+}
+
+model Permission {
+  id          String @id @default(cuid())
+  code        String @unique // e.g. "queue.reorder", "payments.refund", "reports.view"
+  module      String
+  description String?
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model UserRole {
+  id        String  @id @default(cuid())
+  userId    String
+  roleId    String
+  branchId  String? // Optional branch restriction
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role    @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, roleId, branchId])
+  @@index([userId])
+  @@index([branchId])
+}
+
+// ============================================================================
+// MODULE 02 & 03: DOCTORS, SPECIALTIES, SCHEDULES & DAILY SESSIONS
+// ============================================================================
+
+model Specialty {
+  id       String @id @default(cuid())
+  tenantId String
+  name     String
+
+  tenant  Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  doctors DoctorSpecialty[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+model Doctor {
+  id                  String              @id @default(cuid())
+  tenantId            String
+  userId              String?             @unique
+  fullName            String
+  slmcNumber          String?
+  mobile              String?
+  email               String?
+  photoUrl            String?
+  defaultDoctorFee    Decimal             @default(2500.00) @db.Decimal(10, 2)
+  defaultClinicFee    Decimal             @default(500.00) @db.Decimal(10, 2)
+  avgConsultationMins Int                 @default(5)
+  settlementFrequency SettlementFrequency @default(WEEKLY)
+  isActive            Boolean             @default(true)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user           User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  specialties    DoctorSpecialty[]
+  branches       DoctorBranch[]
+  schedules      DoctorSchedule[]
+  sessions       DoctorSession[]
+  feeConfigs     FeeConfig[]
+  settlements    DoctorSettlement[]
+  consultations  Consultation[]
+
+  @@index([tenantId])
+}
+
+model DoctorSpecialty {
+  doctorId    String
+  specialtyId String
+
+  doctor    Doctor    @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  specialty Specialty @relation(fields: [specialtyId], references: [id], onDelete: Cascade)
+
+  @@id([doctorId, specialtyId])
+}
+
+model DoctorBranch {
+  doctorId String
+  branchId String
+
+  doctor Doctor @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([doctorId, branchId])
+}
+
+model FeeConfig {
+  id               String   @id @default(cuid())
+  tenantId         String
+  branchId         String
+  doctorId         String
+  doctorFee        Decimal  @db.Decimal(10, 2)
+  clinicServiceFee Decimal  @db.Decimal(10, 2)
+  effectiveFrom    DateTime @default(now())
+  isActive         Boolean  @default(true)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  doctor Doctor @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, branchId, doctorId])
+}
+
+model DoctorSchedule {
+  id                  String              @id @default(cuid())
+  tenantId            String
+  branchId            String
+  doctorId            String
+  dayOfWeek           Int                 // 0 = Sunday .. 6 = Saturday
+  label               String              // e.g. "Morning Session", "Evening Session"
+  arrivalTime         String              // "17:00"
+  expectedStartTime   String              // "17:15"
+  sessionEndTime      String              // "20:00"
+  avgConsultationMins Int                 @default(5)
+  maxPatients         Int                 @default(30)
+  onlinePaymentPolicy OnlinePaymentPolicy @default(PAY_AT_RECEPTION)
+  isActive            Boolean             @default(true)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch   Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  doctor   Doctor          @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  sessions DoctorSession[]
+
+  @@index([tenantId, branchId, doctorId])
+}
+
+model DoctorSession {
+  id                  String              @id @default(cuid())
+  tenantId            String
+  branchId            String
+  doctorId            String
+  scheduleId          String?
+  label               String              @default("General Session")
+  sessionDate         DateTime            @db.Date
+  arrivalTime         DateTime
+  expectedStartTime   DateTime
+  actualArrivalTime   DateTime?
+  actualStartTime     DateTime?
+  sessionEndTime      DateTime
+  avgConsultationMins Int                 @default(5)
+  rollingAvgMins      Float?              // Dynamically updated from actual consultations
+  delayMinutes        Int                 @default(0)
+  maxPatients         Int                 @default(30)
+  bookedCount         Int                 @default(0)
+  nextQueueNumber     Int                 @default(1) // Simple per-doctor-session counter: 1, 2, 3...
+  onlinePaymentPolicy OnlinePaymentPolicy @default(PAY_AT_RECEPTION)
+  status              SessionStatus       @default(OPEN)
+  notes               String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch        Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  doctor        Doctor          @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  schedule      DoctorSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  appointments  Appointment[]
+  queueEntries  QueueEntry[]
+  consultations Consultation[]
+
+  @@index([tenantId, branchId, sessionDate])
+  @@index([doctorId, sessionDate])
+}
+
+// ============================================================================
+// MODULE 04: PATIENTS
+// ============================================================================
+
+model Patient {
+  id               String    @id @default(cuid())
+  tenantId         String
+  patientCode      String    // Clinic-wide persistent ID e.g. "PAT-00001"
+  fullName         String
+  mobile           String
+  altPhone         String?
+  dateOfBirth      DateTime? @db.Date
+  gender           String?
+  address          String?
+  emergencyContact String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments  Appointment[]
+  queueEntries  QueueEntry[]
+  consultations Consultation[]
+
+  @@unique([tenantId, patientCode])
+  @@index([tenantId, mobile])
+  @@index([tenantId, fullName])
+}
+
+// ============================================================================
+// MODULE 05, 06, 07: APPOINTMENTS, ARRIVAL-AWARE QUEUE & CONSULTATIONS
+// ============================================================================
+
+model Appointment {
+  id                String            @id @default(cuid())
+  tenantId          String
+  branchId          String
+  sessionId         String
+  patientId         String
+  channelChitNumber String            // Unique readable booking reference
+  qrToken           String            @unique // Scanned at reception on arrival to mark WAITING
+  bookingSource     BookingSource
+  status            AppointmentStatus @default(CONFIRMED)
+  doctorFee         Decimal           @db.Decimal(10, 2)
+  clinicServiceFee  Decimal           @db.Decimal(10, 2)
+  discountAmount    Decimal           @default(0.00) @db.Decimal(10, 2)
+  totalPayable      Decimal           @db.Decimal(10, 2)
+  notes             String?
+  createdByUserId   String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  session      DoctorSession  @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  patient      Patient        @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  queueEntry   QueueEntry?
+  payments     Payment[]
+  receipts     Receipt[]
+  consultation Consultation?
+
+  @@unique([tenantId, channelChitNumber])
+  @@index([tenantId, branchId, sessionId])
+  @@index([patientId])
+}
+
+model QueueEntry {
+  id            String         @id @default(cuid())
+  tenantId      String
+  branchId      String
+  sessionId     String
+  appointmentId String         @unique
+  patientId     String
+  queueNumber   Int            // Simple per-session number: 1, 2, 3, 4...
+  status        QueueStatus    @default(BOOKED)
+  manualOrder   Int?           // Optional authorized override by reception (audited)
+  arrivedAt     DateTime?      // Null until QR scanned or walk-in checked in
+  checkedInVia  CheckInMethod?
+  estimatedTime DateTime?
+  calledAt      DateTime?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch        @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  session     DoctorSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  appointment Appointment   @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  patient     Patient       @relation(fields: [patientId], references: [id], onDelete: Restrict)
+
+  @@unique([sessionId, queueNumber])
+  @@index([tenantId, sessionId, status])
+}
+
+model Consultation {
+  id              String    @id @default(cuid())
+  tenantId        String
+  sessionId       String
+  doctorId        String
+  patientId       String
+  appointmentId   String    @unique
+  startedAt       DateTime  @default(now())
+  endedAt         DateTime?
+  durationSeconds Int?
+  createdAt       DateTime  @default(now())
+
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  session     DoctorSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  doctor      Doctor        @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  patient     Patient       @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  appointment Appointment   @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, doctorId])
+  @@index([sessionId])
+}
+
+// ============================================================================
+// MODULE 08 & 09: IMMUTABLE PAYMENTS, SETTLEMENTS, RECEIPTS & PRINTING
+// ============================================================================
+
+model Payment {
+  id             String        @id @default(cuid())
+  tenantId       String
+  branchId       String
+  appointmentId  String
+  amount         Decimal       @db.Decimal(10, 2)
+  method         PaymentMethod
+  status         PaymentStatus @default(PAID)
+  gatewayRef     String?
+  receivedById   String?
+  paidAt         DateTime      @default(now())
+  createdAt      DateTime      @default(now())
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  appointment Appointment         @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  allocations PaymentAllocation[]
+  refunds     Refund[]
+  receipts    Receipt[]
+
+  @@index([tenantId, branchId, paidAt])
+}
+
+model PaymentAllocation {
+  id        String         @id @default(cuid())
+  paymentId String
+  type      AllocationType
+  amount    Decimal        @db.Decimal(10, 2)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+}
+
+model Refund {
+  id            String   @id @default(cuid())
+  tenantId      String
+  paymentId     String
+  amount        Decimal  @db.Decimal(10, 2)
+  reason        String
+  processedById String?
+  createdAt     DateTime @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, paymentId])
+}
+
+model DoctorSettlement {
+  id          String   @id @default(cuid())
+  tenantId    String
+  doctorId    String
+  periodStart DateTime @db.Date
+  periodEnd   DateTime @db.Date
+  grossAmount Decimal  @db.Decimal(10, 2)
+  deductions  Decimal  @default(0.00) @db.Decimal(10, 2)
+  netPayable  Decimal  @db.Decimal(10, 2)
+  paidAt      DateTime?
+  reference   String?
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  doctor Doctor @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, doctorId])
+}
+
+model DailyClosing {
+  id              String   @id @default(cuid())
+  tenantId        String
+  branchId        String
+  closingDate     DateTime @db.Date
+  cashCollected   Decimal  @db.Decimal(10, 2)
+  cardCollected   Decimal  @db.Decimal(10, 2)
+  onlineCollected Decimal  @db.Decimal(10, 2)
+  refundsTotal    Decimal  @db.Decimal(10, 2)
+  doctorPayable   Decimal  @db.Decimal(10, 2)
+  clinicIncome    Decimal  @db.Decimal(10, 2)
+  closedById      String?
+  closedAt        DateTime @default(now())
+  isLocked        Boolean  @default(true)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, closingDate])
+  @@index([tenantId])
+}
+
+model Receipt {
+  id            String      @id @default(cuid())
+  tenantId      String
+  branchId      String
+  appointmentId String
+  paymentId     String?
+  receiptNumber String
+  type          ReceiptType
+  printCount    Int         @default(1)
+  printedAt     DateTime    @default(now())
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  payment     Payment?    @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([branchId, receiptNumber])
+  @@index([tenantId])
+}
+
+model PrinterSetting {
+  id             String   @id @default(cuid())
+  tenantId       String
+  branchId       String
+  name           String
+  paperWidthMm   Int      @default(80)
+  bridgeUrl      String   @default("http://localhost:9100")
+  connectionType String   @default("USB_ESC_POS")
+  isDefault      Boolean  @default(true)
+  updatedAt      DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, branchId])
+}
+
+// ============================================================================
+// MODULE 13 & 15: NOTIFICATIONS, SETTINGS & AUDIT LOGS
+// ============================================================================
+
+model NotificationLog {
+  id        String              @id @default(cuid())
+  tenantId  String
+  channel   NotificationChannel
+  recipient String
+  eventType String
+  payload   Json
+  status    NotificationStatus  @default(QUEUED)
+  errorText String?
+  createdAt DateTime            @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+}
+
+model ClinicSetting {
+  id        String   @id @default(cuid())
+  tenantId  String
+  key       String
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  tenantId   String?
+  actorId    String?
+  action     String   // e.g. "QUEUE_REORDERED", "PAYMENT_REFUNDED", "SESSION_DELAYED"
+  entityType String
+  entityId   String
+  beforeData Json?
+  afterData  Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  actor  User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([entityType, entityId])
+}
+
