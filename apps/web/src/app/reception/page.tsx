@@ -26,7 +26,7 @@ import {
   UserX,
   Ban,
 } from 'lucide-react';
-import { apiFetch, clearAuthSession, getStoredUser, WS_BASE } from '@/lib/api';
+import { apiFetch, getStoredUser, logoutSession, WS_BASE } from '@/lib/api';
 import { ThermalReceiptModal, ReceiptPayload } from '@/components/ThermalReceiptModal';
 import { PatientDirectoryModal } from '@/components/PatientDirectoryModal';
 import { QrCameraScannerModal } from '@/components/QrCameraScannerModal';
@@ -446,7 +446,7 @@ function ReceptionPortalContent() {
             <Link href="/tv" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100">
               <Tv className="h-4 w-4" /> Waiting Room TV
             </Link>
-            <Link href="/login" onClick={clearAuthSession} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-white">
+            <Link href="/login" onClick={() => { void logoutSession(); }} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-white">
               <LogOut className="h-4 w-4" /> Logout
             </Link>
           </div>

@@ -21,6 +21,7 @@ import {
   generateNextPatientCode,
   retryOnUniqueConflict,
 } from '../../common/utils/code-generator';
+import { getRequestIp } from '../../common/utils/request-context';
 
 class CreatePatientDto {
   @IsString()
@@ -200,6 +201,7 @@ export class PatientsController {
           action: 'PATIENT_UPDATED',
           entityType: 'Patient',
           entityId: id,
+          ipAddress: getRequestIp(),
           beforeData: { fullName: existing.fullName, mobile: existing.mobile },
           afterData: { fullName: updated.fullName, mobile: updated.mobile },
         },

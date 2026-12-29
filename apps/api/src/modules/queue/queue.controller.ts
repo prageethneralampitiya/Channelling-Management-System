@@ -15,6 +15,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import { resolveTenantId } from '../../common/utils/tenant-scope';
 
@@ -122,6 +123,7 @@ export class QueueController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
+  @RequirePermissions('queue.reorder')
   @Patch(':id/reorder')
   async reorder(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReorderDto) {
     const tenantId = await resolveTenantId(user, this.prisma);

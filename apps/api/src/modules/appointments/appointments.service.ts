@@ -19,6 +19,7 @@ import {
   generateNextPatientCode,
   retryOnUniqueConflict,
 } from '../../common/utils/code-generator';
+import { getRequestIp } from '../../common/utils/request-context';
 
 export interface CreateBookingInput {
   sessionId: string;
@@ -354,6 +355,7 @@ export class AppointmentsService {
           action: 'APPOINTMENT_CANCELLED',
           entityType: 'Appointment',
           entityId: appointment.id,
+          ipAddress: getRequestIp(),
           beforeData: {
             status: appointment.status,
             queueStatus: appointment.queueEntry?.status ?? null,

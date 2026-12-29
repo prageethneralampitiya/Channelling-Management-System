@@ -16,6 +16,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { getRequestIp } from '../../common/utils/request-context';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import { resolveTenantId } from '../../common/utils/tenant-scope';
 
@@ -142,6 +144,7 @@ export class DoctorsController {
   }
 
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @RequirePermissions('doctors.manage')
   @Post()
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateDoctorDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -227,6 +230,7 @@ export class DoctorsController {
   }
 
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @RequirePermissions('doctors.manage')
   @Patch(':id')
   async update(
     @CurrentUser() user: AuthUser,
@@ -353,6 +357,7 @@ export class DoctorsController {
           action: 'DOCTOR_UPDATED',
           entityType: 'Doctor',
           entityId: id,
+          ipAddress: getRequestIp(),
           afterData: {
             fullName: dto.fullName ?? existing.fullName,
             email: normalizedEmail ?? existing.email,

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import QRCode from 'qrcode';
 import {
   Building2,
   Calendar,
@@ -10,6 +11,7 @@ import {
   ExternalLink,
   Globe,
   KeyRound,
+  ShieldCheck,
   Stethoscope,
   Tv,
   Users,
@@ -28,6 +30,15 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
   const [pwStatus, setPwStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [pwSaving, setPwSaving] = useState(false);
 
+  // 2FA state
+  const [twoFaEnabled, setTwoFaEnabled] = useState<boolean>(Boolean(user?.twoFaEnabled));
+  const [twoFaSetup, setTwoFaSetup] = useState<{ secret: string; otpauthUri: string } | null>(null);
+  const [twoFaQrSvg, setTwoFaQrSvg] = useState('');
+  const [twoFaCode, setTwoFaCode] = useState('');
+  const [disablePw, setDisablePw] = useState('');
+  const [twoFaStatus, setTwoFaStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [twoFaBusy, setTwoFaBusy] = useState(false);
+
   const roles: string[] = user?.roles || [];
   const canOpenReception = roles.some((r) =>
     ['SUPER_ADMIN', 'CLINIC_OWNER', 'RECEPTIONIST'].includes(r),
@@ -41,7 +52,74 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
     apiFetch('/admin/overview')
       .then(setOverview)
       .catch((err) => setError(err.message || 'Failed to load overview'));
+    apiFetch('/auth/me')
+      .then((me) => setTwoFaEnabled(Boolean(me?.twoFaEnabled)))
+      .catch(() => {});
   }, [tenantKey]);
+
+  useEffect(() => {
+    if (!twoFaSetup?.otpauthUri) {
+      setTwoFaQrSvg('');
+      return;
+    }
+    QRCode.toString(twoFaSetup.otpauthUri, { type: 'svg', width: 140, margin: 1 })
+      .then(setTwoFaQrSvg)
+      .catch(() => setTwoFaQrSvg(''));
+  }, [twoFaSetup]);
+
+  async function handleStart2Fa() {
+    setTwoFaBusy(true);
+    setTwoFaStatus(null);
+    try {
+      const data = await apiFetch('/auth/2fa/setup', { method: 'POST' });
+      setTwoFaSetup(data);
+      setTwoFaCode('');
+    } catch (err: any) {
+      setTwoFaStatus({ type: 'err', text: err.message || 'Failed to start 2FA setup' });
+    } finally {
+      setTwoFaBusy(false);
+    }
+  }
+
+  async function handleEnable2Fa(e: React.FormEvent) {
+    e.preventDefault();
+    setTwoFaBusy(true);
+    setTwoFaStatus(null);
+    try {
+      await apiFetch('/auth/2fa/enable', {
+        method: 'POST',
+        body: JSON.stringify({ code: twoFaCode }),
+      });
+      setTwoFaEnabled(true);
+      setTwoFaSetup(null);
+      setTwoFaCode('');
+      setTwoFaStatus({ type: 'ok', text: 'Two-factor authentication is now enabled.' });
+    } catch (err: any) {
+      setTwoFaStatus({ type: 'err', text: err.message || 'Invalid verification code' });
+    } finally {
+      setTwoFaBusy(false);
+    }
+  }
+
+  async function handleDisable2Fa(e: React.FormEvent) {
+    e.preventDefault();
+    setTwoFaBusy(true);
+    setTwoFaStatus(null);
+    try {
+      await apiFetch('/auth/2fa/disable', {
+        method: 'POST',
+        body: JSON.stringify({ password: disablePw, code: twoFaCode }),
+      });
+      setTwoFaEnabled(false);
+      setDisablePw('');
+      setTwoFaCode('');
+      setTwoFaStatus({ type: 'ok', text: 'Two-factor authentication has been disabled.' });
+    } catch (err: any) {
+      setTwoFaStatus({ type: 'err', text: err.message || 'Failed to disable 2FA' });
+    } finally {
+      setTwoFaBusy(false);
+    }
+  }
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
@@ -294,6 +372,128 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Two-Factor Authentication (TOTP) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <ShieldCheck className="h-4 w-4 text-teal-600" /> Two-Factor Authentication (TOTP)
+          </h3>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+              twoFaEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {twoFaEnabled ? 'Enabled' : 'Disabled'}
+          </span>
+        </div>
+
+        {twoFaStatus && (
+          <div
+            className={`rounded-lg px-3 py-2 text-xs font-medium ${
+              twoFaStatus.type === 'ok'
+                ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border border-rose-200 bg-rose-50 text-rose-800'
+            }`}
+          >
+            {twoFaStatus.text}
+          </div>
+        )}
+
+        {!twoFaEnabled && !twoFaSetup && (
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+            <p>
+              Protect your account with a 6-digit authenticator code (Google Authenticator, Authy,
+              or 1Password).
+            </p>
+            <button
+              type="button"
+              disabled={twoFaBusy}
+              onClick={handleStart2Fa}
+              className="rounded-lg bg-teal-600 px-4 py-2 font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+            >
+              Enable 2FA
+            </button>
+          </div>
+        )}
+
+        {!twoFaEnabled && twoFaSetup && (
+          <form
+            onSubmit={handleEnable2Fa}
+            className="flex flex-wrap items-center gap-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4 text-xs"
+          >
+            {twoFaQrSvg && (
+              <div
+                className="rounded-lg border border-slate-200 bg-white p-1"
+                dangerouslySetInnerHTML={{ __html: twoFaQrSvg }}
+              />
+            )}
+            <div className="flex-1 min-w-[220px] space-y-2">
+              <div className="text-slate-700">
+                Scan the QR code or enter this key manually in your authenticator app:
+              </div>
+              <div className="break-all rounded bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold text-slate-900 border border-slate-200">
+                {twoFaSetup.secret}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  required
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="6-digit code"
+                  value={twoFaCode}
+                  onChange={(e) => setTwoFaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="w-32 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={twoFaBusy}
+                  className="rounded-lg bg-teal-600 px-4 py-1.5 font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                >
+                  Confirm &amp; Enable
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTwoFaSetup(null)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {twoFaEnabled && (
+          <form onSubmit={handleDisable2Fa} className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="password"
+              required
+              minLength={6}
+              placeholder="Current password"
+              value={disablePw}
+              onChange={(e) => setDisablePw(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-1.5"
+            />
+            <input
+              required
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="6-digit 2FA code"
+              value={twoFaCode}
+              onChange={(e) => setTwoFaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              className="w-36 rounded-lg border border-slate-300 px-3 py-1.5 font-mono"
+            />
+            <button
+              type="submit"
+              disabled={twoFaBusy}
+              className="rounded-lg bg-rose-600 px-4 py-1.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+            >
+              Disable 2FA
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );

@@ -44,9 +44,25 @@ export function getStoredUser<T = any>(): T | null {
   }
 }
 
+export async function logoutSession(): Promise<void> {
+  const token = getToken();
+  try {
+    await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch {
+    // Best-effort server revocation
+  } finally {
+    clearAuthSession();
+  }
+}
+
 export async function apiFetch<T = any>(
   path: string,
   options: RequestInit = {},
+  isRetry = false,
 ): Promise<T> {
   const token = getToken();
   const activeTenantId = getActiveTenantId();
@@ -64,8 +80,35 @@ export async function apiFetch<T = any>(
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
+    credentials: 'include',
     cache: 'no-store',
   });
+
+  if (
+    res.status === 401 &&
+    !isRetry &&
+    path !== '/auth/login' &&
+    path !== '/auth/refresh' &&
+    path !== '/auth/logout'
+  ) {
+    try {
+      const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (refreshRes.ok) {
+        const refreshed = await refreshRes.json();
+        if (refreshed?.accessToken && refreshed?.user) {
+          setAuthSession(refreshed.accessToken, refreshed.user);
+          return apiFetch<T>(path, options, true);
+        }
+      }
+    } catch {
+      // Fall through to clearing session
+    }
+    clearAuthSession();
+  }
 
   if (!res.ok) {
     if (res.status === 401 && path !== '/auth/login') {

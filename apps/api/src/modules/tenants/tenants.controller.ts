@@ -17,6 +17,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
+import { getRequestIp } from '../../common/utils/request-context';
 
 class CreateTenantDto {
   @IsString()
@@ -209,6 +210,7 @@ export class TenantsController {
           action: 'TENANT_CREATED',
           entityType: 'Tenant',
           entityId: tenant.id,
+          ipAddress: getRequestIp(),
           afterData: { name: tenant.name, slug: tenant.slug, planCode: tenant.planCode },
         },
       });
@@ -260,6 +262,7 @@ export class TenantsController {
           action: 'TENANT_UPDATED',
           entityType: 'Tenant',
           entityId: id,
+          ipAddress: getRequestIp(),
           beforeData: { name: existing.name, isActive: existing.isActive, planCode: existing.planCode },
           afterData: { name: updated.name, isActive: updated.isActive, planCode: updated.planCode },
         },

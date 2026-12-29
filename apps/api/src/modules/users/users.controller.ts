@@ -30,6 +30,7 @@ import {
   getBranchFilter,
   resolveTenantId,
 } from '../../common/utils/tenant-scope';
+import { getRequestIp } from '../../common/utils/request-context';
 
 class CreateUserDto {
   @IsString()
@@ -195,6 +196,7 @@ export class UsersController {
           action: 'USER_CREATED',
           entityType: 'User',
           entityId: created.id,
+          ipAddress: getRequestIp(),
           afterData: {
             email: created.email,
             roleCode: dto.roleCode,
@@ -304,6 +306,7 @@ export class UsersController {
           action: 'USER_UPDATED',
           entityType: 'User',
           entityId: id,
+          ipAddress: getRequestIp(),
           afterData: {
             fullName: dto.fullName ?? existing.fullName,
             isActive: dto.isActive ?? existing.isActive,

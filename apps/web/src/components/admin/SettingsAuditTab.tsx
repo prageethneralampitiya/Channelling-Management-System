@@ -159,6 +159,7 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
               <tr>
                 <th className="px-4 py-3">Time</th>
                 <th className="px-4 py-3">Actor</th>
+                <th className="px-4 py-3">IP Address</th>
                 <th className="px-4 py-3">Action</th>
                 <th className="px-4 py-3">Entity</th>
                 <th className="px-4 py-3">Details</th>
@@ -176,6 +177,9 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
                     </div>
                     <div className="text-[11px] text-slate-500">{log.actor?.email || ''}</div>
                   </td>
+                  <td className="px-4 py-3 font-mono text-[11px] text-slate-500">
+                    {log.ipAddress || '—'}
+                  </td>
                   <td className="px-4 py-3">
                     <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-800">
                       {log.action}
@@ -191,7 +195,7 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
               ))}
               {auditLogs.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                     No audit log entries found.
                   </td>
                 </tr>

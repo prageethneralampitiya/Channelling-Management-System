@@ -25,6 +25,8 @@ import { QueueService } from '../queue/queue.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { getRequestIp } from '../../common/utils/request-context';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import {
   assertBranchAccess,
@@ -475,6 +477,7 @@ export class PaymentsController {
           action: 'DAILY_CLOSING_LOCKED',
           entityType: 'DailyClosing',
           entityId: closing.id,
+          ipAddress: getRequestIp(),
           afterData: {
             branchId: dto.branchId,
             date: totals.date,
@@ -603,6 +606,7 @@ export class PaymentsController {
   }
 
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.ACCOUNTANT)
+  @RequirePermissions('settlements.manage')
   @Post('settlements')
   async createSettlement(@CurrentUser() user: AuthUser, @Body() dto: CreateSettlementDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -643,6 +647,7 @@ export class PaymentsController {
           action: 'SETTLEMENT_CREATED',
           entityType: 'DoctorSettlement',
           entityId: settlement.id,
+          ipAddress: getRequestIp(),
           afterData: {
             doctorId: dto.doctorId,
             grossAmount: dto.grossAmount,
@@ -658,6 +663,7 @@ export class PaymentsController {
   }
 
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.ACCOUNTANT)
+  @RequirePermissions('settlements.manage')
   @Patch('settlements/:id/pay')
   async paySettlement(
     @CurrentUser() user: AuthUser,
@@ -693,6 +699,7 @@ export class PaymentsController {
           action: 'SETTLEMENT_PAID',
           entityType: 'DoctorSettlement',
           entityId: id,
+          ipAddress: getRequestIp(),
           afterData: { reference: updated.reference, netPayable: Number(updated.netPayable) },
         },
       });
@@ -786,6 +793,7 @@ export class PaymentsController {
   }
 
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.CASHIER)
+  @RequirePermissions('payments.refund')
   @Post('refund')
   async refund(@CurrentUser() user: AuthUser, @Body() dto: RefundPaymentDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -843,6 +851,7 @@ export class PaymentsController {
           action: 'PAYMENT_REFUNDED',
           entityType: 'Payment',
           entityId: payment.id,
+          ipAddress: getRequestIp(),
           afterData: {
             refundId: refund.id,
             amount: dto.amount,

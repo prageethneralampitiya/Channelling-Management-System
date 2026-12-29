@@ -19,9 +19,9 @@ import {
 } from 'lucide-react';
 import {
   apiFetch,
-  clearAuthSession,
   getActiveTenantId,
   getStoredUser,
+  logoutSession,
   setActiveTenantId,
 } from '@/lib/api';
 import { AuthGuard } from '@/components/AuthGuard';
@@ -225,7 +225,9 @@ function AdminPortalContent() {
           </div>
           <Link
             href="/login"
-            onClick={clearAuthSession}
+            onClick={() => {
+              void logoutSession();
+            }}
             className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
           >
             <LogOut className="h-3.5 w-3.5" /> Logout
@@ -264,7 +266,9 @@ function AdminPortalContent() {
             )}
             <Link
               href="/login"
-              onClick={clearAuthSession}
+              onClick={() => {
+                void logoutSession();
+              }}
               className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white md:hidden"
             >
               <LogOut className="h-3.5 w-3.5" /> Logout

@@ -15,6 +15,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { getRequestIp } from '../../common/utils/request-context';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import {
   assertBranchAccess,
@@ -109,6 +111,7 @@ export class BranchesController {
   }
 
   @Roles(RoleCode.CLINIC_OWNER)
+  @RequirePermissions('branches.manage')
   @Post()
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateBranchDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -137,6 +140,7 @@ export class BranchesController {
   }
 
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @RequirePermissions('branches.manage')
   @Patch(':id')
   async update(
     @CurrentUser() user: AuthUser,
@@ -176,6 +180,7 @@ export class BranchesController {
           action: 'BRANCH_UPDATED',
           entityType: 'Branch',
           entityId: id,
+          ipAddress: getRequestIp(),
           beforeData: { name: existing.name, defaultServiceCharge: existing.defaultServiceCharge },
           afterData: { name: updated.name, defaultServiceCharge: updated.defaultServiceCharge },
         },

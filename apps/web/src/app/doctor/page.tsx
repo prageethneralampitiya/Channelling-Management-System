@@ -17,7 +17,7 @@ import {
   UserX,
   XCircle,
 } from 'lucide-react';
-import { apiFetch, clearAuthSession, WS_BASE } from '@/lib/api';
+import { apiFetch, logoutSession, WS_BASE } from '@/lib/api';
 import { AuthGuard } from '@/components/AuthGuard';
 
 const DOCTOR_ALLOWED_ROLES = ['DOCTOR', 'CLINIC_OWNER'];
@@ -181,7 +181,7 @@ function DoctorPortalContent() {
             <Link href="/admin" className="rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100">
               Admin Portal
             </Link>
-            <Link href="/login" onClick={clearAuthSession} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white">
+            <Link href="/login" onClick={() => { void logoutSession(); }} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white">
               <LogOut className="h-4 w-4" /> Logout
             </Link>
           </div>

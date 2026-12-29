@@ -23,7 +23,17 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       include: {
-        userRoles: { include: { role: true } },
+        userRoles: {
+          include: {
+            role: {
+              include: {
+                permissions: {
+                  include: { permission: { select: { code: true } } },
+                },
+              },
+            },
+          },
+        },
         doctorProfile: { select: { id: true } },
       },
     });
@@ -32,16 +42,25 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('User account is inactive or not found');
     }
 
+    const permissionSet = new Set<string>();
+    for (const ur of user.userRoles) {
+      for (const rp of ur.role.permissions) {
+        permissionSet.add(rp.permission.code);
+      }
+    }
+
     return {
       userId: user.id,
       tenantId: user.tenantId,
       email: user.email,
       fullName: user.fullName,
       roles: user.userRoles.map((ur) => ur.role.code),
+      permissions: Array.from(permissionSet),
       branchIds: user.userRoles
         .map((ur) => ur.branchId)
         .filter((id): id is string => Boolean(id)),
       doctorId: user.doctorProfile?.id ?? null,
+      twoFaEnabled: user.twoFaEnabled,
     };
   }
 }

@@ -17,6 +17,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
+import { getRequestIp } from '../../common/utils/request-context';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import {
   assertBranchAccess,
@@ -246,6 +248,7 @@ export class AdminController {
   }
 
   @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.ACCOUNTANT)
+  @RequirePermissions('reports.view')
   @Get('audit-logs')
   async getAuditLogs(
     @CurrentUser() user: AuthUser,
@@ -301,6 +304,7 @@ export class AdminController {
         action: 'SETTING_UPDATED',
         entityType: 'ClinicSetting',
         entityId: setting.id,
+        ipAddress: getRequestIp(),
         afterData: { key, value: dto.value ?? '' },
       },
     });

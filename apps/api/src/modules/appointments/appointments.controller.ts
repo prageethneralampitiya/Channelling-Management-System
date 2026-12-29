@@ -5,6 +5,7 @@ import { AppointmentsService } from './appointments.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { RateLimit, RateLimitGuard } from '../../common/guards/rate-limit.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import { resolveTenantId } from '../../common/utils/tenant-scope';
@@ -74,11 +75,15 @@ export class AppointmentsController {
     private readonly prisma: PrismaService,
   ) {}
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit(30, 60)
   @Get('public/lookup')
   lookupPublicBooking(@Query('query') query: string) {
     return this.appointmentsService.lookupPublicBooking(query);
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit(15, 60)
   @Post('public/book')
   bookOnline(@Body() dto: PublicOnlineBookingDto) {
     return this.appointmentsService.createBooking(null, {

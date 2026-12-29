@@ -8,6 +8,7 @@ import {
   assertDoctorSessionAccess,
 } from '../../common/utils/tenant-scope';
 import { toUtcDateOnly } from '../../common/utils/date-utils';
+import { getRequestIp } from '../../common/utils/request-context';
 
 function compareWaitingPriority(
   a: { manualOrder: number | null; queueNumber: number },
@@ -130,6 +131,7 @@ export class QueueService {
           action: 'PATIENT_QR_CHECKIN',
           entityType: 'QueueEntry',
           entityId: entry.id,
+          ipAddress: getRequestIp(),
           afterData: { queueNumber: entry.queueNumber, status: QueueStatus.WAITING },
         },
       });
@@ -193,6 +195,7 @@ export class QueueService {
         action: 'QUEUE_CALLED',
         entityType: 'QueueEntry',
         entityId: updated.id,
+        ipAddress: getRequestIp(),
         afterData: { queueNumber: updated.queueNumber, status: QueueStatus.CALLED },
       },
     });
@@ -325,6 +328,7 @@ export class QueueService {
           action: `QUEUE_${targetStatus}`,
           entityType: 'QueueEntry',
           entityId: queueEntryId,
+          ipAddress: getRequestIp(),
           beforeData: { status: entry.status },
           afterData: { status: targetStatus },
         },
@@ -376,6 +380,7 @@ export class QueueService {
           action: 'QUEUE_REORDERED',
           entityType: 'QueueEntry',
           entityId: queueEntryId,
+          ipAddress: getRequestIp(),
           beforeData: { manualOrder: entry.manualOrder },
           afterData: { manualOrder },
         },

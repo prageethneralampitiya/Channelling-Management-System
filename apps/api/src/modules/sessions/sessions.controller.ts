@@ -24,6 +24,7 @@ import {
   resolveTenantId,
 } from '../../common/utils/tenant-scope';
 import { toUtcDateOnly } from '../../common/utils/date-utils';
+import { getRequestIp } from '../../common/utils/request-context';
 
 class CreateSessionDto {
   @IsString()
@@ -235,6 +236,7 @@ export class SessionsController {
         action: 'SESSION_UPDATED',
         entityType: 'DoctorSession',
         entityId: id,
+        ipAddress: getRequestIp(),
         beforeData: { status: existing.status, delayMinutes: existing.delayMinutes },
         afterData: { status: updated.status, delayMinutes: updated.delayMinutes },
       },

@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   UnauthorizedException,
+  UseGuards,
 } from '@nestjs/common';
 import { IsIn, IsOptional, IsString } from 'class-validator';
 import {
@@ -18,6 +19,8 @@ import {
 import { createHmac, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
+import { RateLimit, RateLimitGuard } from '../../common/guards/rate-limit.guard';
+import { getRequestIp } from '../../common/utils/request-context';
 
 export function allocatePaymentSplit(
   doctorFee: number,
@@ -247,6 +250,7 @@ export class OnlinePaymentsController {
           action: 'ONLINE_PAYMENT_CONFIRMED',
           entityType: 'Payment',
           entityId: updatedPayment.id,
+          ipAddress: getRequestIp(),
           afterData: {
             appointmentId: appointment.id,
             gatewayRef: updatedPayment.gatewayRef,
@@ -284,6 +288,8 @@ export class OnlinePaymentsController {
     return response;
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit(15, 60)
   @Post('confirm')
   async confirm(@Body() dto: ConfirmOnlinePaymentDto) {
     const merchantSecret = process.env.PAYHERE_MERCHANT_SECRET;
@@ -329,6 +335,7 @@ export class OnlinePaymentsController {
             action: 'ONLINE_PAYMENT_FAILED',
             entityType: 'Payment',
             entityId: payment.id,
+            ipAddress: getRequestIp(),
             afterData: { gatewayRef: dto.gatewayRef },
           },
         });
