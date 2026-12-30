@@ -296,6 +296,8 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
             )}
             <Link
               href="/tv"
+              target="_blank"
+              rel="noopener noreferrer"
               className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-slate-800 hover:border-teal-400 hover:bg-teal-50"
             >
               <span className="flex items-center gap-2">

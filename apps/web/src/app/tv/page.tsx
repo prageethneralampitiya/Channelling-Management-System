@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { Clock, Stethoscope, Volume2, VolumeX, Mic, MicOff } from 'lucide-react';
+import { Clock, Stethoscope, Volume2, VolumeX, Mic, MicOff, Maximize2, Minimize2 } from 'lucide-react';
 import { apiFetch, WS_BASE } from '@/lib/api';
 
 interface TvCard {
@@ -59,6 +59,9 @@ export default function WaitingRoomTvPage() {
   const [branchFilter, setBranchFilter] = useState('ALL');
   const [chimeEnabled, setChimeEnabled] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showFsButton, setShowFsButton] = useState(true);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
   const joinedBranchesRef = useRef<Set<string>>(new Set());
@@ -124,6 +127,63 @@ export default function WaitingRoomTvPage() {
     const branchParam = params.get('branch');
     if (branchParam) setBranchFilter(branchParam);
   }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen rejection if browser blocks it
+    }
+  }, []);
+
+  useEffect(() => {
+    const scheduleHide = () => {
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+      if (document.fullscreenElement) {
+        hideTimerRef.current = setTimeout(() => setShowFsButton(false), 2500);
+      }
+    };
+
+    const handleFsChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      setShowFsButton(true);
+      if (active) {
+        scheduleHide();
+      } else if (hideTimerRef.current) {
+        clearTimeout(hideTimerRef.current);
+      }
+    };
+
+    const handleMouseMove = () => {
+      setShowFsButton(true);
+      scheduleHide();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key.toLowerCase() === 'f' &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLSelectElement)
+      ) {
+        void toggleFullscreen();
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFsChange);
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange);
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('keydown', handleKeyDown);
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    };
+  }, [toggleFullscreen]);
 
   useEffect(() => {
     refreshBoard(tenantSlug);
@@ -312,6 +372,23 @@ export default function WaitingRoomTvPage() {
           ))}
         </div>
       )}
+
+      {/* Discreet fullscreen toggle in bottom-right corner — auto-hides in fullscreen so it never disturbs patients */}
+      <button
+        type="button"
+        onClick={() => void toggleFullscreen()}
+        aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+        title={isFullscreen ? 'Exit fullscreen (F or Esc)' : 'Fullscreen for TV display (F)'}
+        className={`fixed bottom-3 right-3 z-50 rounded-lg border border-slate-800/80 bg-slate-900/70 p-2 text-slate-400 backdrop-blur transition-opacity duration-500 hover:border-slate-700 hover:text-white ${
+          isFullscreen
+            ? showFsButton
+              ? 'opacity-40 hover:opacity-95'
+              : 'pointer-events-none opacity-0'
+            : 'opacity-25 hover:opacity-95'
+        }`}
+      >
+        {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+      </button>
     </div>
   );
 }

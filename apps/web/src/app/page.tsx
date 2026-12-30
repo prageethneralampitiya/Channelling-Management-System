@@ -316,6 +316,8 @@ export default function PatientBookingPortal() {
           <nav className="flex items-center gap-2 text-sm font-medium">
             <Link
               href="/tv"
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:bg-slate-100"
             >
               <Tv className="h-4 w-4" /> Waiting Room TV
