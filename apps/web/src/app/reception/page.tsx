@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, getStoredUser, logoutSession, WS_BASE } from '@/lib/api';
 import { ThermalReceiptModal, ReceiptPayload } from '@/components/ThermalReceiptModal';
+import { ReceptionStockWidget } from '@/components/ReceptionStockWidget';
 import { PatientDirectoryModal } from '@/components/PatientDirectoryModal';
 import { QrCameraScannerModal } from '@/components/QrCameraScannerModal';
 import { AuthGuard } from '@/components/AuthGuard';
@@ -459,6 +460,7 @@ function ReceptionPortalContent() {
       </header>
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6">
+        <ReceptionStockWidget />
         {error && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
             {error}

@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Package,
   Settings,
   Stethoscope,
   Tv,
@@ -34,6 +35,7 @@ import { FinancesTab } from '@/components/admin/FinancesTab';
 import { SettlementsTab } from '@/components/admin/SettlementsTab';
 import { DailyClosingTab } from '@/components/admin/DailyClosingTab';
 import { SettingsAuditTab } from '@/components/admin/SettingsAuditTab';
+import { InventoryTab } from '@/components/admin/InventoryTab';
 
 type TabId =
   | 'overview'
@@ -41,6 +43,7 @@ type TabId =
   | 'branches'
   | 'users'
   | 'doctors'
+  | 'inventory'
   | 'finances'
   | 'settlements'
   | 'closing'
@@ -63,6 +66,12 @@ const NAV_ITEMS: NavItem[] = [
     id: 'doctors',
     label: 'Doctors & Schedules',
     icon: CalendarDays,
+    roles: ['SUPER_ADMIN', 'CLINIC_OWNER'],
+  },
+  {
+    id: 'inventory',
+    label: 'Inventory & Stock',
+    icon: Package,
     roles: ['SUPER_ADMIN', 'CLINIC_OWNER'],
   },
   {
@@ -308,6 +317,7 @@ function AdminPortalContent() {
           {activeTab === 'branches' && <BranchesTab user={user} tenantKey={tenantKey} />}
           {activeTab === 'users' && <StaffUsersTab user={user} tenantKey={tenantKey} />}
           {activeTab === 'doctors' && <DoctorsSchedulesTab tenantKey={tenantKey} />}
+          {activeTab === 'inventory' && <InventoryTab user={user} tenantKey={tenantKey} />}
           {activeTab === 'finances' && <FinancesTab user={user} tenantKey={tenantKey} />}
           {activeTab === 'settlements' && <SettlementsTab user={user} tenantKey={tenantKey} />}
           {activeTab === 'closing' && <DailyClosingTab tenantKey={tenantKey} />}

@@ -152,9 +152,15 @@ model Tenant {
   receipts          Receipt[]
   dailyClosings     DailyClosing[]
   notificationLogs  NotificationLog[]
-  auditLogs         AuditLog[]
-  clinicSettings    ClinicSetting[]
-  printerSettings   PrinterSetting[]
+  auditLogs           AuditLog[]
+  clinicSettings      ClinicSetting[]
+  printerSettings     PrinterSetting[]
+  featureEntitlement  TenantFeatureEntitlement?
+  inventoryCategories InventoryCategory[]
+  suppliers           Supplier[]
+  inventoryItems      InventoryItem[]
+  inventoryBatches    InventoryBatch[]
+  stockMovements      StockMovement[]
 }
 
 model Branch {
@@ -183,8 +189,10 @@ model Branch {
   feeConfigs      FeeConfig[]
   payments        Payment[]
   receipts        Receipt[]
-  dailyClosings   DailyClosing[]
-  printerSettings PrinterSetting[]
+  dailyClosings    DailyClosing[]
+  printerSettings  PrinterSetting[]
+  inventoryBatches InventoryBatch[]
+  stockMovements   StockMovement[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -705,5 +713,156 @@ model AuditLog {
 
   @@index([tenantId, createdAt])
   @@index([entityType, entityId])
+}
+
+// ============================================================================
+// MODULE 16: SUBSCRIPTION ENTITLEMENTS & INVENTORY ENGINE (PHASE A)
+// ============================================================================
+
+enum ItemKind {
+  MEDICINE
+  CONSUMABLE
+  EQUIPMENT
+  OTHER
+}
+
+enum StockMovementType {
+  OPENING
+  RECEIPT
+  DISPENSE
+  MANUAL_OUT
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  TRANSFER_IN
+  TRANSFER_OUT
+  RETURN_RESTOCK
+  EXPIRED_WRITE_OFF
+}
+
+model TenantFeatureEntitlement {
+  id                        String   @id @default(cuid())
+  tenantId                  String   @unique
+  inventoryEnabled          Boolean  @default(true)
+  pharmacyEnabled           Boolean  @default(false)
+  batchExpiryEnabled        Boolean  @default(true)
+  receptionStockViewEnabled Boolean  @default(true)
+  allowNegativeStock        Boolean  @default(false)
+  updatedById               String?
+  updatedAt                 DateTime @updatedAt
+  createdAt                 DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model InventoryCategory {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  createdAt DateTime @default(now())
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items  InventoryItem[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+model Supplier {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  phone     String?
+  email     String?
+  address   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  batches InventoryBatch[]
+
+  @@index([tenantId])
+}
+
+model InventoryItem {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  categoryId          String?
+  sku                 String
+  name                String
+  genericName         String?
+  kind                ItemKind @default(MEDICINE)
+  strength            String?  // e.g. "500 mg"
+  dosageForm          String?  // e.g. "Tablet", "Syrup", "Box"
+  baseUnit            String   @default("tablet")
+  packUnit            String?  // e.g. "box"
+  unitsPerPack        Int      @default(1)
+  reorderLevel        Int      @default(20)
+  defaultSellingPrice Decimal  @default(0.00) @db.Decimal(10, 2)
+  warnings            String?
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category  InventoryCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  batches   InventoryBatch[]
+  movements StockMovement[]
+
+  @@unique([tenantId, sku])
+  @@index([tenantId, name])
+}
+
+model InventoryBatch {
+  id           String    @id @default(cuid())
+  tenantId     String
+  branchId     String
+  itemId       String
+  supplierId   String?
+  batchNumber  String
+  expiryDate   DateTime? @db.Date
+  locationName String    @default("Main Store")
+  unitCost     Decimal   @default(0.00) @db.Decimal(10, 2)
+  sellingPrice Decimal   @default(0.00) @db.Decimal(10, 2)
+  initialQty   Int
+  availableQty Int
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  item      InventoryItem   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  supplier  Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  movements StockMovement[]
+
+  @@unique([branchId, itemId, batchNumber])
+  @@index([tenantId, branchId, itemId])
+  @@index([tenantId, expiryDate])
+}
+
+model StockMovement {
+  id            String            @id @default(cuid())
+  tenantId      String
+  branchId      String
+  itemId        String
+  batchId       String
+  type          StockMovementType
+  quantityDelta Int               // Positive for IN, negative for OUT
+  balanceAfter  Int
+  unitCost      Decimal?          @db.Decimal(10, 2)
+  referenceType String?           // e.g. "STOCK_RECEIPT", "MANUAL_USAGE", "ADJUSTMENT"
+  referenceId   String?
+  reason        String?
+  performedById String?
+  createdAt     DateTime          @default(now())
+
+  tenant Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  item   InventoryItem  @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  batch  InventoryBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, branchId, createdAt])
+  @@index([itemId, createdAt])
+  @@index([batchId])
 }
 
