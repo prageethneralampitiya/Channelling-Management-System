@@ -57,6 +57,7 @@ export default function WaitingRoomTvPage() {
   const [now, setNow] = useState('');
   const [tenantSlug, setTenantSlug] = useState('lanka-care-medical');
   const [branchFilter, setBranchFilter] = useState('ALL');
+  const [pollMs, setPollMs] = useState(2000);
   const [chimeEnabled, setChimeEnabled] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -126,6 +127,10 @@ export default function WaitingRoomTvPage() {
     setTenantSlug(params.get('tenant') || 'lanka-care-medical');
     const branchParam = params.get('branch');
     if (branchParam) setBranchFilter(branchParam);
+    const intervalSec = Number(params.get('interval'));
+    if (Number.isFinite(intervalSec) && intervalSec >= 1) {
+      setPollMs(Math.round(intervalSec * 1000));
+    }
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
@@ -187,7 +192,7 @@ export default function WaitingRoomTvPage() {
 
   useEffect(() => {
     refreshBoard(tenantSlug);
-    const poll = setInterval(() => refreshBoard(tenantSlug), 30000);
+    const poll = setInterval(() => refreshBoard(tenantSlug), pollMs);
     const clock = setInterval(() => {
       setNow(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     }, 1000);
@@ -214,7 +219,7 @@ export default function WaitingRoomTvPage() {
       socketRef.current = null;
       joinedBranches.clear();
     };
-  }, [tenantSlug, refreshBoard]);
+  }, [tenantSlug, pollMs, refreshBoard]);
 
   useEffect(() => {
     const socket = socketRef.current;
