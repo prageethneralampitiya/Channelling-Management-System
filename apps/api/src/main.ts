@@ -13,10 +13,22 @@ async function bootstrap() {
   app.use(securityHeadersMiddleware);
   app.use(requestContextMiddleware);
   app.setGlobalPrefix('api');
+  const rawOrigins = process.env.CORS_ORIGIN || 'http://localhost:3000';
+  const allowedOrigins = rawOrigins
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   app.enableCors({
-    origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+    origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
     credentials: true,
   });
+
+  // Lightweight health check for Render / uptime monitors
+  app.getHttpAdapter().get('/api/health', (_req: any, res: any) => {
+    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  });
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -27,9 +39,9 @@ async function bootstrap() {
     }),
   );
 
-  const port = process.env.API_PORT || 4000;
-  await app.listen(port);
-  console.log(`Clinic CMS API running on http://localhost:${port}/api`);
+  const port = Number(process.env.PORT || process.env.API_PORT || 4000);
+  await app.listen(port, '0.0.0.0');
+  console.log(`Clinic CMS API running on http://0.0.0.0:${port}/api`);
 }
 
 bootstrap();

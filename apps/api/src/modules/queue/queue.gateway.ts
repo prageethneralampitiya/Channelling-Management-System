@@ -7,9 +7,15 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 
+const wsCorsOrigins = (process.env.CORS_ORIGIN || '*')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 @WebSocketGateway({
   cors: {
-    origin: process.env.CORS_ORIGIN || '*',
+    origin: wsCorsOrigins.length === 1 ? wsCorsOrigins[0] : wsCorsOrigins,
+    credentials: true,
   },
 })
 export class QueueGateway {
