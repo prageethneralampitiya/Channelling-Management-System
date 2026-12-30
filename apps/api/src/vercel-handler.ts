@@ -1,5 +1,7 @@
 import 'reflect-metadata';
-import express from 'express';
+import type { Express } from 'express';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const express: () => Express = require('express');
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { ExpressAdapter } from '@nestjs/platform-express';
@@ -9,10 +11,10 @@ import { AppModule } from './app.module';
 import { securityHeadersMiddleware } from './common/middleware/security-headers.middleware';
 import { requestContextMiddleware } from './common/utils/request-context';
 
-let cachedExpressApp: express.Express | null = null;
-let initPromise: Promise<express.Express> | null = null;
+let cachedExpressApp: Express | null = null;
+let initPromise: Promise<Express> | null = null;
 
-async function getExpressApp(): Promise<express.Express> {
+async function getExpressApp(): Promise<Express> {
   if (cachedExpressApp) return cachedExpressApp;
   if (initPromise) return initPromise;
 
