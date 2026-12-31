@@ -599,22 +599,22 @@ export function InventoryTab({ user, tenantKey }: Props) {
   return (
     <div className="space-y-4">
       {/* Top Header: Medicine Inventory + Branch + "+ Add medicine" */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-xl font-bold text-[#131a2e]">Medicine Inventory</h2>
+          <h2 className="text-lg font-bold text-[#131a2e] sm:text-xl">Medicine Inventory</h2>
           <p className="text-xs text-[#5b6478]">
             Stock &amp; FEFO batch tracking ·{' '}
             {canUpdateStock ? 'Updates enabled' : 'Read-only access'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {branches.length > 0 && (
             <select
               aria-label="Branch"
               value={selectedBranchId}
               onChange={(e) => setSelectedBranchId(e.target.value)}
-              className="h-11 rounded-[10px] border border-[#8a93a6] bg-white px-3 text-sm font-medium text-[#131a2e]"
+              className="h-11 min-w-0 flex-1 rounded-[10px] border border-[#8a93a6] bg-white px-3 text-sm font-medium text-[#131a2e] sm:flex-none"
             >
               <option value="">All Branches</option>
               {branches.map((b) => (
@@ -628,7 +628,7 @@ export function InventoryTab({ user, tenantKey }: Props) {
             <button
               type="button"
               onClick={() => openAddDrawer()}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[10px] bg-[#2f776f] px-5 text-sm font-bold text-white transition hover:bg-[#245e57]"
+              className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-[#2f776f] px-4 text-sm font-bold text-white transition hover:bg-[#245e57] sm:px-5"
             >
               <Plus className="h-4 w-4" /> Add medicine
             </button>
@@ -769,8 +769,119 @@ export function InventoryTab({ user, tenantKey }: Props) {
             </div>
           </div>
 
-          {/* 5-Column Medicine Table */}
-          <div className="overflow-x-auto rounded-[14px] border border-[#e6e9ef] bg-white">
+          {/* Mobile Medicine Cards (< md) */}
+          <div className="space-y-3 md:hidden">
+            {visibleRows.map((row) => {
+              const barPct = Math.min(
+                100,
+                Math.round((row.qty / ((row.reorder || 1) * 3)) * 100),
+              );
+              const packsText = formatPacks(row.qty, row.perBox, row.perCard);
+
+              return (
+                <div
+                  key={row.item.id}
+                  className="space-y-3 rounded-[14px] border border-[#e6e9ef] bg-white p-4"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-bold text-[#131a2e]">{row.fullName}</div>
+                      <div className="text-xs text-[#5b6478]">
+                        {row.cat} · {row.batches.length}{' '}
+                        {row.batches.length === 1 ? 'batch' : 'batches'}
+                      </div>
+                    </div>
+                    <span
+                      className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold"
+                      style={{
+                        backgroundColor: row.out
+                          ? '#a3122f'
+                          : row.low
+                            ? '#fdefd2'
+                            : '#e3f4e8',
+                        color: row.out ? '#ffffff' : row.low ? '#6d3b00' : '#14532d',
+                      }}
+                    >
+                      {row.out ? 'Out of stock' : row.low ? 'Low stock' : 'In stock'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-end justify-between gap-3">
+                    <div className="flex-1">
+                      <div>
+                        <span className="text-2xl font-bold text-[#131a2e]">{row.qty}</span>{' '}
+                        <span className="text-xs text-[#5b6478]">{row.unit}</span>
+                      </div>
+                      <div className="my-1.5 h-1.5 max-w-[200px] rounded-full bg-[#e6e9ef]">
+                        <div
+                          className="h-1.5 rounded-full"
+                          style={{
+                            width: `${barPct}%`,
+                            backgroundColor: row.low ? '#a86400' : '#2f776f',
+                          }}
+                        />
+                      </div>
+                      {packsText && <div className="text-xs text-[#5b6478]">{packsText}</div>}
+                      <div className="text-xs text-[#5b6478]">Reorder at {row.reorder}</div>
+                    </div>
+
+                    <div className="text-right">
+                      <div className="text-[11px] text-[#5b6478]">Earliest expiry</div>
+                      <div className="text-xs font-semibold text-[#131a2e]">
+                        {row.earliestExp ? formatDateShort(row.earliestExp) : 'No stock'}
+                      </div>
+                      {row.expired ? (
+                        <div className="mt-0.5 text-[11px] font-semibold text-[#a3122f]">
+                          Expired: remove
+                        </div>
+                      ) : row.soon ? (
+                        <div className="mt-0.5 text-[11px] font-semibold text-[#8a3b00]">
+                          In {row.daysToExp}d
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {canUpdateStock && (
+                    <div className="grid grid-cols-3 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => openUpdateModal(row, 'add')}
+                        className="min-h-[44px] rounded-[10px] border border-[#2f776f] bg-[#2f776f] px-2 text-xs font-semibold text-white hover:bg-[#245e57]"
+                      >
+                        + Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openUpdateModal(row, 'use')}
+                        className="min-h-[44px] rounded-[10px] border border-[#2f776f] bg-white px-2 text-xs font-semibold text-[#1f5f58] hover:bg-[#eefaf7]"
+                      >
+                        − Take out
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openUpdateModal(row, 'count')}
+                        className="min-h-[44px] rounded-[10px] border border-[#8a93a6] bg-white px-2 text-xs font-semibold text-[#131a2e] hover:bg-slate-50"
+                      >
+                        Count
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {visibleRows.length === 0 && (
+              <div className="rounded-[14px] border border-[#e6e9ef] bg-white px-4 py-10 text-center text-sm text-[#5b6478]">
+                {items.length === 0
+                  ? 'No medicines added yet. Tap "+ Add medicine" above to start.'
+                  : 'No medicines match this view.'}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop 5-Column Medicine Table (md+) */}
+          <div className="hidden overflow-x-auto rounded-[14px] border border-[#e6e9ef] bg-white md:block">
             <table className="w-full min-w-[880px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-[#e6e9ef] text-xs font-semibold text-[#5b6478]">
@@ -1124,8 +1235,8 @@ export function InventoryTab({ user, tenantKey }: Props) {
               </div>
             )}
 
-            {/* 2-Column Form Grid */}
-            <div className="grid grid-cols-2 gap-3">
+            {/* 2-Column Form Grid (1 col on very small phones) */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1.5 text-xs font-semibold text-[#3b4458]">
                 Unit
                 <select

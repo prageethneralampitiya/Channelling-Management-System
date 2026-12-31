@@ -811,11 +811,11 @@ function ReceptionPortalContent() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#f6f7f9] text-[#111827] lg:h-screen lg:overflow-hidden">
-      {/* ===== TOP BAR (60px) ===== */}
-      <header className="shrink-0 border-b border-[#e2e8f0] bg-white px-4 py-2">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* ===== TOP BAR (60px desktop, stacked mobile) ===== */}
+      <header className="shrink-0 border-b border-[#e2e8f0] bg-white px-3 py-2 sm:px-4">
+        <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:gap-3">
           {/* Left: Title + Segmented Tabs */}
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-start sm:gap-4">
             <div className="leading-tight">
               <h1 className="text-[15px] font-bold tracking-tight text-[#111827]">
                 Reception Desk
@@ -829,7 +829,7 @@ function ReceptionPortalContent() {
               <button
                 type="button"
                 onClick={() => setActiveView('desk')}
-                className={`rounded-[7px] px-3 py-1.5 transition ${
+                className={`rounded-[7px] px-2.5 py-1.5 transition sm:px-3 ${
                   activeView === 'desk'
                     ? 'bg-white text-[#111827] shadow-sm'
                     : 'text-[#475569] hover:text-[#111827]'
@@ -840,7 +840,7 @@ function ReceptionPortalContent() {
               <button
                 type="button"
                 onClick={() => setActiveView('doctors')}
-                className={`inline-flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 transition ${
+                className={`inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 transition sm:px-3 ${
                   activeView === 'doctors'
                     ? 'bg-white text-[#111827] shadow-sm'
                     : 'text-[#475569] hover:text-[#111827]'
@@ -863,21 +863,21 @@ function ReceptionPortalContent() {
           {/* Center: Prominent Arrival QR Check-In Bar */}
           <form
             onSubmit={handleQrCheckIn}
-            className="flex min-w-[260px] max-w-[520px] flex-1 items-center gap-1.5"
+            className="flex w-full min-w-0 items-center gap-1.5 lg:max-w-[500px] lg:flex-1"
           >
-            <div className="relative flex-1">
+            <div className="relative min-w-0 flex-1">
               <QrCode className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2f7f73]" />
               <input
                 value={qrInput}
                 onChange={(e) => setQrInput(e.target.value)}
-                placeholder="Scan or enter arrival QR token (QR-A1B2C3…)"
-                className="w-full rounded-lg border-2 border-[#2f7f73] bg-white py-1.5 pl-8 pr-3 font-mono text-xs text-[#111827] placeholder:font-sans placeholder:text-[#94a3b8] focus:outline-none focus:ring-2 focus:ring-[#2f7f73]/25"
+                placeholder="Scan or enter QR token (QR-…)"
+                className="w-full rounded-lg border-2 border-[#2f7f73] bg-white py-2 pl-8 pr-2.5 font-mono text-xs text-[#111827] placeholder:font-sans placeholder:text-[#94a3b8] focus:outline-none focus:ring-2 focus:ring-[#2f7f73]/25 lg:py-1.5"
               />
             </div>
             <button
               type="button"
               onClick={() => setShowCameraScanner(true)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-1.5 text-xs font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-2 text-xs font-semibold text-[#1d5c53] hover:bg-[#dff4ee] lg:py-1.5"
               title="Scan QR with Webcam / Tablet Camera"
             >
               <Camera className="h-3.5 w-3.5" />
@@ -885,18 +885,18 @@ function ReceptionPortalContent() {
             </button>
             <button
               type="submit"
-              className="shrink-0 rounded-lg bg-[#2f7f73] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#25685e]"
+              className="shrink-0 rounded-lg bg-[#2f7f73] px-3 py-2 text-xs font-semibold text-white hover:bg-[#25685e] lg:py-1.5"
             >
               Check In
             </button>
           </form>
 
           {/* Right: Utility Navigation */}
-          <div className="flex items-center gap-1.5 text-xs font-medium">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs font-medium lg:pb-0">
             <button
               type="button"
               onClick={() => setShowDirectory(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
             >
               <Users className="h-3.5 w-3.5 text-[#64748b]" />
               <span>Patients</span>
@@ -904,14 +904,14 @@ function ReceptionPortalContent() {
             {showStockSidebar && (
               <Link
                 href="/admin?tab=inventory"
-                className="rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-1.5 font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
+                className="shrink-0 rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-1.5 font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
               >
                 Inventory
               </Link>
             )}
             <Link
               href="/admin"
-              className="rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
+              className="shrink-0 rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
             >
               Admin Portal
             </Link>
@@ -919,7 +919,7 @@ function ReceptionPortalContent() {
               href="/tv"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
             >
               <Tv className="h-3.5 w-3.5 text-[#64748b]" />
               <span className="hidden xl:inline">Waiting Room TV</span>
@@ -930,10 +930,10 @@ function ReceptionPortalContent() {
               onClick={() => {
                 void logoutSession();
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#111827] px-2.5 py-1.5 font-semibold text-white hover:bg-[#1f2937]"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#111827] px-2.5 py-1.5 font-semibold text-white hover:bg-[#1f2937]"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Logout</span>
+              <span>Logout</span>
             </Link>
           </div>
         </div>
@@ -1455,7 +1455,179 @@ function ReceptionPortalContent() {
                 </div>
               </div>
 
-              <div className="flex-1 overflow-auto">
+              {/* Mobile Queue Cards (< md) */}
+              <div className="divide-y divide-[#f1f5f9] md:hidden">
+                {queueEntries.length === 0 ? (
+                  <div className="px-4 py-10 text-center text-xs text-[#64748b]">
+                    {activeSession
+                      ? 'No patients in this session queue yet. Register a walk-in or scan a QR token above.'
+                      : "Select a doctor session above or open Today's Doctors to activate a session."}
+                  </div>
+                ) : (
+                  queueEntries.map((entry: any) => {
+                    const settledPayments = (entry.appointment.payments || []).filter(
+                      (p: any) => p.status === 'PAID' || p.status === 'PARTIALLY_PAID',
+                    );
+                    const totalPaid = settledPayments.reduce(
+                      (sum: number, p: any) => sum + Number(p.amount),
+                      0,
+                    );
+                    const totalPayable = Number(entry.appointment.totalPayable);
+                    const balanceDue = Math.max(0, totalPayable - totalPaid);
+                    const latestMethod = settledPayments[0]?.method || 'CASH';
+                    const refundedPayment = (entry.appointment.payments || []).find(
+                      (p: any) => p.status === 'REFUNDED',
+                    );
+                    const isPaid = totalPaid > 0 && balanceDue <= 0;
+                    const isPartial = totalPaid > 0 && balanceDue > 0;
+                    const isRefunded = Boolean(refundedPayment) && totalPaid === 0;
+
+                    return (
+                      <div key={entry.id} className="space-y-2.5 p-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#eef1f4] text-sm font-bold text-[#111827]">
+                              #{entry.queueNumber}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-bold text-[#111827]">
+                                {entry.patient.fullName}
+                              </div>
+                              <div className="text-[11px] text-[#64748b]">
+                                {entry.patient.mobile} · {entry.appointment.bookingSource}
+                              </div>
+                              <div className="font-mono text-[10px] text-[#94a3b8]">
+                                {entry.appointment.qrToken}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <span
+                              className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                entry.status === 'WAITING'
+                                  ? 'bg-[#e9f7f3] text-[#1d5c53]'
+                                  : entry.status === 'BOOKED'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : entry.status === 'IN_CONSULTATION' ||
+                                        entry.status === 'CALLED'
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : entry.status === 'CANCELLED' || entry.status === 'NO_SHOW'
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {entry.status === 'BOOKED' ? 'Not Arrived' : entry.status}
+                            </span>
+                            {isPaid ? (
+                              <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                PAID ({latestMethod})
+                              </span>
+                            ) : isPartial ? (
+                              <span className="inline-flex rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                                Bal LKR {balanceDue.toLocaleString()}
+                              </span>
+                            ) : isRefunded ? (
+                              <span className="inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                                REFUNDED
+                              </span>
+                            ) : (
+                              <span className="inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-800">
+                                UNPAID · LKR {totalPayable.toLocaleString()}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {entry.status === 'BOOKED' && (
+                            <button
+                              type="button"
+                              onClick={() => manualCheckIn(entry.id)}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#e9f7f3] px-2.5 text-xs font-semibold text-[#1d5c53]"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" /> Arrived
+                            </button>
+                          )}
+                          {balanceDue > 0 && !isRefunded && entry.status !== 'CANCELLED' && (
+                            <button
+                              type="button"
+                              disabled={collectingId === entry.appointment.id}
+                              onClick={() =>
+                                handleCollectPayment(entry.appointment.id, entry.queueNumber)
+                              }
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#2f7f73] px-2.5 text-xs font-semibold text-white disabled:opacity-50"
+                            >
+                              <Banknote className="h-3.5 w-3.5" />
+                              {isPartial ? 'Collect Bal' : 'Collect'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={printingId === `${entry.appointment.id}:CHANNELING_CHIT`}
+                            onClick={() => openReceipt(entry.appointment.id, 'CHANNELING_CHIT')}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2.5 text-xs font-medium text-[#334155]"
+                          >
+                            <Printer className="h-3.5 w-3.5" /> Chit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={printingId === `${entry.appointment.id}:PAYMENT_RECEIPT`}
+                            onClick={() => openReceipt(entry.appointment.id, 'PAYMENT_RECEIPT')}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2.5 text-xs font-medium text-[#334155]"
+                          >
+                            <Receipt className="h-3.5 w-3.5" /> Receipt
+                          </button>
+                          {entry.status === 'WAITING' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                reorderQueueEntry(
+                                  entry.id,
+                                  1,
+                                  `Queue #${entry.queueNumber} moved to top priority.`,
+                                )
+                              }
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" /> Priority
+                            </button>
+                          )}
+                          {entry.status === 'SKIPPED' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                queueAction(
+                                  entry.id,
+                                  'recall',
+                                  `Recalled Queue #${entry.queueNumber}.`,
+                                )
+                              }
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-blue-50 px-2.5 text-xs font-semibold text-blue-700"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" /> Recall
+                            </button>
+                          )}
+                          {(entry.status === 'BOOKED' || entry.status === 'WAITING') && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                cancelAppointment(entry.appointment.id, entry.queueNumber)
+                              }
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-rose-700"
+                            >
+                              <Ban className="h-3.5 w-3.5" /> Cancel
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Desktop Queue Table (md+) */}
+              <div className="hidden flex-1 overflow-auto md:block">
                 <table className="w-full text-left text-xs">
                   <thead className="sticky top-0 z-10 border-b border-[#e2e8f0] bg-[#f8fafc] text-[11px] font-semibold uppercase tracking-wide text-[#64748b]">
                     <tr>
@@ -1787,13 +1959,13 @@ function ReceptionPortalContent() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <div className="relative">
+                <div className="relative w-full sm:w-48">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94a3b8]" />
                   <input
                     value={doctorSearch}
                     onChange={(e) => setDoctorSearch(e.target.value)}
                     placeholder="Search name or specialty"
-                    className="w-48 rounded-lg border border-[#cbd5e1] py-1.5 pl-8 pr-2.5 text-xs focus:border-[#2f7f73] focus:outline-none"
+                    className="w-full rounded-lg border border-[#cbd5e1] py-1.5 pl-8 pr-2.5 text-xs focus:border-[#2f7f73] focus:outline-none"
                   />
                 </div>
 

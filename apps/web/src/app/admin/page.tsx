@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Menu,
   Package,
   Pill,
   Settings,
@@ -18,6 +19,7 @@ import {
   Tv,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -117,9 +119,11 @@ function AdminPortalContent() {
   const [tenants, setTenants] = useState<any[]>([]);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [entitlements, setEntitlements] = useState<any>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   function selectTab(tab: TabId) {
     setActiveTab(tab);
+    setMobileMenuOpen(false);
     setVisitedTabs((prev) => {
       if (prev.has(tab)) return prev;
       const next = new Set(prev);
@@ -295,24 +299,34 @@ function AdminPortalContent() {
 
       {/* Main Content */}
       <div className="flex flex-1 flex-col min-w-0">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
-          <div>
-            <h1 className="text-base font-bold text-slate-900">
-              {visibleNav.find((n) => n.id === activeTab)?.label || 'Admin Portal'}
-            </h1>
-            <p className="text-xs text-slate-500">
-              {user?.tenant?.name || 'Platform Administration'}
-            </p>
+        <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-3 py-3 sm:px-5 sm:py-3.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 md:hidden"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-bold text-slate-900 sm:text-base">
+                {visibleNav.find((n) => n.id === activeTab)?.label || 'Admin Portal'}
+              </h1>
+              <p className="truncate text-[11px] text-slate-500 sm:text-xs">
+                {user?.tenant?.name || 'Platform Administration'}
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {isSuperAdmin && tenants.length > 0 && (
-              <div className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs">
-                <Globe className="h-3.5 w-3.5 text-indigo-700" />
+              <div className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs">
+                <Globe className="h-3.5 w-3.5 shrink-0 text-indigo-700" />
                 <select
                   value={selectedTenantId || ''}
                   onChange={(e) => handleSelectTenant(e.target.value)}
-                  className="bg-transparent font-semibold text-indigo-900 focus:outline-none"
+                  className="max-w-[140px] bg-transparent font-semibold text-indigo-900 focus:outline-none sm:max-w-none"
                 >
                   {tenants.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -327,7 +341,7 @@ function AdminPortalContent() {
               onClick={() => {
                 void logoutSession();
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white md:hidden"
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white md:hidden"
             >
               <LogOut className="h-3.5 w-3.5" /> Logout
             </Link>
@@ -335,7 +349,7 @@ function AdminPortalContent() {
         </header>
 
         {/* Mobile Tab Strip */}
-        <div className="flex gap-1.5 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 md:hidden">
+        <div className="flex gap-1.5 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 md:hidden">
           {visibleNav.map((item) => (
             <button
               key={item.id}
@@ -352,7 +366,116 @@ function AdminPortalContent() {
           ))}
         </div>
 
-        <main className="flex-1 p-5 lg:p-6">
+        {/* Mobile Slide-Over Navigation Drawer */}
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 flex md:hidden">
+            <div
+              className="fixed inset-0 bg-slate-900/45"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <aside className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col bg-white shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-600 text-white">
+                    <Stethoscope className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">Clinic Admin</div>
+                    <div className="text-[11px] text-slate-500">All-Role Control Portal</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+                {visibleNav.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => selectTab(item.id)}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition ${
+                        active
+                          ? 'bg-teal-600 text-white shadow-sm'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+
+                <div className="mt-4 border-t border-slate-200 pt-3">
+                  <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    Operations
+                  </div>
+                  {canOpenReception && (
+                    <Link
+                      href="/reception"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <Users className="h-4 w-4 text-teal-600" /> Reception Desk
+                    </Link>
+                  )}
+                  {canOpenDoctor && (
+                    <Link
+                      href="/doctor"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <Stethoscope className="h-4 w-4 text-teal-600" /> Doctor Console
+                    </Link>
+                  )}
+                  <Link
+                    href="/tv"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Tv className="h-4 w-4 text-teal-600" /> Waiting Room TV
+                  </Link>
+                  <Link
+                    href="/"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <CalendarDays className="h-4 w-4 text-teal-600" /> Patient Booking
+                  </Link>
+                </div>
+              </nav>
+
+              <div className="border-t border-slate-200 p-3">
+                <div className="mb-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                  <div className="truncate font-semibold text-slate-900">{user?.fullName}</div>
+                  <div className="truncate text-[11px] text-slate-500">{roles.join(', ')}</div>
+                </div>
+                <Link
+                  href="/login"
+                  onClick={() => {
+                    void logoutSession();
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <LogOut className="h-3.5 w-3.5" /> Logout
+                </Link>
+              </div>
+            </aside>
+          </div>
+        )}
+
+        <main className="flex-1 p-3 sm:p-5 lg:p-6">
           {visitedTabs.has('overview') && (
             <div className={activeTab === 'overview' ? '' : 'hidden'}>
               <AdminOverviewTab user={user} tenantKey={tenantKey} />
