@@ -571,10 +571,56 @@ function printHtmlViaHiddenIframe(html: string): void {
   setTimeout(cleanup, 60000);
 }
 
+export async function checkPrintBridgeHealth(
+  bridgeUrl = 'http://localhost:9100',
+): Promise<{ ok: boolean; printer?: string }> {
+  const cleanUrl = bridgeUrl.replace(/\/+$/, '');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 600);
+  try {
+    const res = await fetch(`${cleanUrl}/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return { ok: false };
+    const data = await res.json().catch(() => ({}));
+    return { ok: true, printer: data?.printer };
+  } catch {
+    clearTimeout(timeout);
+    return { ok: false };
+  }
+}
+
+async function sendToEscPosBridge(
+  bridgeUrl: string,
+  body: Record<string, any>,
+): Promise<{ ok: boolean; error?: string }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(`${bridgeUrl}/print`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify(body),
+    });
+    clearTimeout(timeout);
+    if (res.ok) return { ok: true };
+    const data = await res.json().catch(() => ({}));
+    return { ok: false, error: data?.error || `Bridge responded ${res.status}` };
+  } catch (err: any) {
+    clearTimeout(timeout);
+    return { ok: false, error: err?.message || 'Bridge print request timed out' };
+  }
+}
+
 /**
  * Prints a thermal receipt directly with zero preview modal:
- * 1. Tries the local ESC/POS print bridge first (fully silent USB/LAN printing).
- * 2. Falls back to printing via a hidden iframe (fully silent when Chrome runs with --kiosk-printing).
+ * 1. Checks if the local ESC/POS print bridge is running (fast 600ms /health check).
+ *    If running, sends raw ESC/POS with a 15s timeout and NEVER opens Chrome's print dialog.
+ * 2. Only if no bridge is running, falls back to hidden-iframe browser print
+ *    (which is 100% silent when Chrome is opened via Start-Reception-AutoPrint.bat).
  */
 export async function printReceiptDirect(
   receipt: ReceiptPayload,
@@ -584,34 +630,28 @@ export async function printReceiptDirect(
   const bridgeUrl = (receipt.printer?.bridgeUrl || 'http://localhost:9100').replace(/\/+$/, '');
   const printerName = receipt.printer?.name || `Thermal ${paperWidthMm}mm`;
 
-  // Step 1: Try local ESC/POS bridge with a short timeout
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 1200);
-  try {
-    const res = await fetch(`${bridgeUrl}/print`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        printerName,
-        paperWidthMm,
-        connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
-        rawEscPosBase64: buildEscPosBase64(receipt, copyInfo),
-        qrToken: receipt.qrToken,
-        receiptNumber: receipt.receiptNumber,
-        copyIndex: copyInfo?.copyIndex ?? 1,
-        totalCopies: copyInfo?.totalCopies ?? 1,
-      }),
+  // Step 1: Fast health check — if local ESC/POS bridge is running, use it exclusively (no Chrome dialog!)
+  const health = await checkPrintBridgeHealth(bridgeUrl);
+  if (health.ok) {
+    const sent = await sendToEscPosBridge(bridgeUrl, {
+      printerName,
+      paperWidthMm,
+      connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
+      rawEscPosBase64: buildEscPosBase64(receipt, copyInfo),
+      qrToken: receipt.qrToken,
+      receiptNumber: receipt.receiptNumber,
+      copyIndex: copyInfo?.copyIndex ?? 1,
+      totalCopies: copyInfo?.totalCopies ?? 1,
     });
-    clearTimeout(timeout);
-    if (res.ok) {
-      return { mode: 'bridge', printerName };
+    if (!sent.ok) {
+      throw new Error(
+        `Xprinter Bridge error: ${sent.error}. Check that your Xprinter is powered on and connected via USB.`,
+      );
     }
-  } catch {
-    clearTimeout(timeout);
+    return { mode: 'bridge', printerName: health.printer || printerName };
   }
 
-  // Step 2: Hidden-iframe direct browser print (no preview modal, no popup blocker)
+  // Step 2: Hidden-iframe direct browser print (silent when Chrome runs with --kiosk-printing)
   let qrSvg = '';
   if (receipt.qrToken) {
     try {
@@ -633,7 +673,7 @@ export async function printReceiptDirect(
 /**
  * Sends all copies back-to-back for auto-cutter thermal printers (e.g. Customer Copy + Doctor's Copy).
  * - Via local ESC/POS bridge: combines each copy (each ending with GS V 66 0 auto-cut) into ONE fast raw job
- *   so the Xprinter prints Copy 1 -> CUT -> immediately prints Copy 2 -> CUT.
+ *   so the Xprinter prints Copy 1 -> CUT -> immediately prints Copy 2 -> CUT with ZERO Chrome dialog.
  * - Via browser --kiosk-printing fallback: prints Copy 1 then Copy 2 as separate print jobs so the driver cuts each one.
  */
 export async function printReceiptBatchAutoCut(
@@ -655,30 +695,24 @@ export async function printReceiptBatchAutoCut(
     combinedBytes.push(...buildEscPosBytes(receipt, { copyIndex: i, totalCopies: copies }));
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 1500);
-  try {
-    const res = await fetch(`${bridgeUrl}/print`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        printerName,
-        paperWidthMm,
-        connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
-        rawEscPosBase64: encodeBytesBase64(combinedBytes),
-        qrToken: receipt.qrToken,
-        receiptNumber: receipt.receiptNumber,
-        copyIndex: 1,
-        totalCopies: copies,
-      }),
+  const health = await checkPrintBridgeHealth(bridgeUrl);
+  if (health.ok) {
+    const sent = await sendToEscPosBridge(bridgeUrl, {
+      printerName,
+      paperWidthMm,
+      connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
+      rawEscPosBase64: encodeBytesBase64(combinedBytes),
+      qrToken: receipt.qrToken,
+      receiptNumber: receipt.receiptNumber,
+      copyIndex: 1,
+      totalCopies: copies,
     });
-    clearTimeout(timeout);
-    if (res.ok) {
-      return { mode: 'bridge', printerName };
+    if (!sent.ok) {
+      throw new Error(
+        `Xprinter Bridge error: ${sent.error}. Check that your Xprinter is powered on and connected via USB.`,
+      );
     }
-  } catch {
-    clearTimeout(timeout);
+    return { mode: 'bridge', printerName: health.printer || printerName };
   }
 
   // Fallback for browser --kiosk-printing: dispatch separate print jobs sequentially so driver auto-cuts each copy

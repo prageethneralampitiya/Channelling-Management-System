@@ -37,6 +37,7 @@ import {
   ReceiptPayload,
   printReceiptDirect,
   printReceiptBatchAutoCut,
+  checkPrintBridgeHealth,
 } from '@/components/ThermalReceiptModal';
 import { PatientDirectoryModal } from '@/components/PatientDirectoryModal';
 import { QrCameraScannerModal } from '@/components/QrCameraScannerModal';
@@ -195,6 +196,7 @@ function ReceptionPortalContent() {
   const [customTimeErrors, setCustomTimeErrors] = useState<Record<string, string>>({});
   const [busySlotKey, setBusySlotKey] = useState<string | null>(null);
   const [instantPrint, setInstantPrint] = useState(true);
+  const [bridgeConnected, setBridgeConnected] = useState(false);
   const [multiCopyJob, setMultiCopyJob] = useState<MultiCopyPrintJob | null>(null);
   const multiCopyTriggerRef = useRef<() => void>(() => {});
 
@@ -274,6 +276,9 @@ function ReceptionPortalContent() {
     setCurrentUser(getStoredUser());
     loadDashboard().catch((err) => setError(err.message));
     loadStockAlerts();
+    checkPrintBridgeHealth()
+      .then((h) => setBridgeConnected(h.ok))
+      .catch(() => setBridgeConnected(false));
   }, []);
 
   useEffect(() => {
@@ -1067,17 +1072,27 @@ function ReceptionPortalContent() {
               onClick={toggleInstantPrint}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold transition ${
                 instantPrint
-                  ? 'border-[#9fd3c9] bg-[#eefaf7] text-[#1d5c53] hover:bg-[#dff4ee]'
+                  ? bridgeConnected
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    : 'border-[#9fd3c9] bg-[#eefaf7] text-[#1d5c53] hover:bg-[#dff4ee]'
                   : 'border-[#e2e8f0] bg-white text-[#475569] hover:bg-[#f8fafc]'
               }`}
               title={
                 instantPrint
-                  ? 'Auto-Print is ON: clicking Chit or Receipt prints immediately without preview. Click to switch to Preview mode.'
+                  ? bridgeConnected
+                    ? 'Xprinter Print Bridge is connected (localhost:9100). Clicking Chit/Receipt prints silently with zero Chrome dialog.'
+                    : 'Auto-Print is ON (Browser mode). To skip Chrome print dialog completely, run Start-ESC-POS-Bridge.bat or Start-Reception-AutoPrint.bat.'
                   : 'Auto-Print is OFF: clicking Chit or Receipt opens preview first. Click to enable 1-click Auto-Print.'
               }
             >
               <Printer className="h-3.5 w-3.5" />
-              <span>{instantPrint ? 'Auto-Print: ON' : 'Print Preview'}</span>
+              <span>
+                {!instantPrint
+                  ? 'Print Preview'
+                  : bridgeConnected
+                    ? 'Xprinter: Silent'
+                    : 'Auto-Print: ON'}
+              </span>
             </button>
             <button
               type="button"
