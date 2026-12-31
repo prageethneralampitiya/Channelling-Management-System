@@ -195,7 +195,6 @@ export class InventoryService {
         batches: {
           where: {
             ...(branchId ? { branchId } : {}),
-            availableQty: { gt: 0 },
           },
           include: {
             branch: { select: { id: true, name: true, code: true } },
@@ -238,7 +237,7 @@ export class InventoryService {
     tenantId: string,
     actorId: string,
     dto: {
-      sku: string;
+      sku?: string;
       name: string;
       genericName?: string;
       kind?: ItemKind;
@@ -248,13 +247,24 @@ export class InventoryService {
       baseUnit?: string;
       packUnit?: string;
       unitsPerPack?: number;
+      unitsPerCard?: number;
       reorderLevel?: number;
       defaultSellingPrice?: number;
       warnings?: string;
     },
   ) {
     await this.assertInventoryEnabled(tenantId);
-    const normalizedSku = dto.sku.trim().toUpperCase();
+    let normalizedSku = dto.sku?.trim().toUpperCase();
+    if (!normalizedSku) {
+      const slug = dto.name
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 14);
+      const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+      normalizedSku = `MED-${slug || 'ITEM'}-${rand}`;
+    }
 
     const exists = await this.prisma.inventoryItem.findUnique({
       where: { tenantId_sku: { tenantId, sku: normalizedSku } },
@@ -284,9 +294,10 @@ export class InventoryService {
           kind: dto.kind ?? ItemKind.MEDICINE,
           strength: dto.strength?.trim() || null,
           dosageForm: dto.dosageForm?.trim() || null,
-          baseUnit: dto.baseUnit?.trim() || 'tablet',
+          baseUnit: dto.baseUnit?.trim() || 'tablets',
           packUnit: dto.packUnit?.trim() || null,
-          unitsPerPack: dto.unitsPerPack ?? 1,
+          unitsPerPack: dto.unitsPerPack ?? 0,
+          unitsPerCard: dto.unitsPerCard ?? 0,
           reorderLevel: dto.reorderLevel ?? 20,
           defaultSellingPrice: dto.defaultSellingPrice ?? 0,
           warnings: dto.warnings?.trim() || null,

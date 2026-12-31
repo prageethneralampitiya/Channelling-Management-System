@@ -61,8 +61,9 @@ class UpdateEntitlementsDto {
 }
 
 class CreateItemDto {
+  @IsOptional()
   @IsString()
-  sku!: string;
+  sku?: string;
 
   @IsString()
   name!: string;
@@ -97,8 +98,13 @@ class CreateItemDto {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(0)
   unitsPerPack?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  unitsPerCard?: number;
 
   @IsOptional()
   @IsInt()

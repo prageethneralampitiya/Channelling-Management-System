@@ -812,6 +812,7 @@ model InventoryItem {
   baseUnit            String   @default("tablet")
   packUnit            String?  // e.g. "box"
   unitsPerPack        Int      @default(1)
+  unitsPerCard        Int      @default(0)
   reorderLevel        Int      @default(20)
   defaultSellingPrice Decimal  @default(0.00) @db.Decimal(10, 2)
   warnings            String?

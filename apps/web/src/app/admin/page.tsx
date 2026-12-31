@@ -133,7 +133,10 @@ function AdminPortalContent() {
     setUser(stored);
     const savedTenant = getActiveTenantId();
     if (savedTenant) setSelectedTenantId(savedTenant);
-    if ((stored?.roles || []).includes('PHARMACIST')) {
+    const urlTab = new URLSearchParams(window.location.search).get('tab') as TabId | null;
+    if (urlTab && NAV_ITEMS.some((item) => item.id === urlTab)) {
+      selectTab(urlTab);
+    } else if ((stored?.roles || []).includes('PHARMACIST')) {
       selectTab('pharmacy');
     }
   }, []);

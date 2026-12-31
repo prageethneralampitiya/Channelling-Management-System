@@ -901,6 +901,14 @@ function ReceptionPortalContent() {
               <Users className="h-3.5 w-3.5 text-[#64748b]" />
               <span>Patients</span>
             </button>
+            {showStockSidebar && (
+              <Link
+                href="/admin?tab=inventory"
+                className="rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-1.5 font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
+              >
+                Inventory
+              </Link>
+            )}
             <Link
               href="/admin"
               className="rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
@@ -1715,7 +1723,7 @@ function ReceptionPortalContent() {
 
                 {stockAlerts.receptionStockUpdateEnabled && (
                   <Link
-                    href="/admin"
+                    href="/admin?tab=inventory"
                     className="mt-2 inline-flex items-center justify-center rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-1.5 text-xs font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
                   >
                     Update Stock →
