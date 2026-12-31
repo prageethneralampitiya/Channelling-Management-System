@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { io, Socket } from 'socket.io-client';
 import {
@@ -10,9 +10,7 @@ import {
   CheckCircle2,
   Tv,
   LogOut,
-  CalendarCheck,
   Clock,
-  Plus,
   PauseCircle,
   PlayCircle,
   XCircle,
@@ -27,15 +25,41 @@ import {
   Ban,
   Trash2,
   Pencil,
+  SlidersHorizontal,
+  AlertTriangle,
+  X,
+  Check,
+  Plus,
 } from 'lucide-react';
 import { apiFetch, getStoredUser, logoutSession, WS_BASE } from '@/lib/api';
 import { ThermalReceiptModal, ReceiptPayload } from '@/components/ThermalReceiptModal';
-import { ReceptionStockWidget } from '@/components/ReceptionStockWidget';
 import { PatientDirectoryModal } from '@/components/PatientDirectoryModal';
 import { QrCameraScannerModal } from '@/components/QrCameraScannerModal';
 import { AuthGuard } from '@/components/AuthGuard';
 
 const RECEPTION_ALLOWED_ROLES = ['CLINIC_OWNER', 'RECEPTIONIST'];
+
+type SlotKey = 'morning' | 'noon' | 'evening';
+
+interface DefaultSlotTimes {
+  morning: { start: string; end: string };
+  noon: { start: string; end: string };
+  evening: { start: string; end: string };
+}
+
+const DEFAULT_SLOT_STORAGE_KEY = 'cms_default_session_times';
+
+const INITIAL_SLOT_TIMES: DefaultSlotTimes = {
+  morning: { start: '08:30', end: '11:30' },
+  noon: { start: '13:30', end: '16:00' },
+  evening: { start: '17:00', end: '20:00' },
+};
+
+const SLOT_META: { key: SlotKey; shortLabel: string; apiLabel: string }[] = [
+  { key: 'morning', shortLabel: 'Morning', apiLabel: 'Morning Session' },
+  { key: 'noon', shortLabel: 'Noon', apiLabel: 'Afternoon Session' },
+  { key: 'evening', shortLabel: 'Evening', apiLabel: 'Evening Session' },
+];
 
 function todayIsoDate() {
   const now = new Date();
@@ -45,46 +69,136 @@ function todayIsoDate() {
   return `${y}-${m}-${d}`;
 }
 
+function formatReadableToday() {
+  return new Date().toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function formatShortTime(hhmm: string) {
+  if (!hhmm || !hhmm.includes(':')) return hhmm;
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  const suffix = h >= 12 ? 'p' : 'a';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return m === 0 ? `${h12}${suffix}` : `${h12}:${String(m).padStart(2, '0')}${suffix}`;
+}
+
+function formatIsoShortTime(iso?: string) {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  const h = dt.getHours();
+  const m = dt.getMinutes();
+  const suffix = h >= 12 ? 'p' : 'a';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return m === 0 ? `${h12}${suffix}` : `${h12}:${String(m).padStart(2, '0')}${suffix}`;
+}
+
+function formatSessionTimeRange(session: any) {
+  if (!session) return '';
+  return `${formatIsoShortTime(session.expectedStartTime)}–${formatIsoShortTime(session.sessionEndTime)}`;
+}
+
+function toTimeInputValue(isoString?: string) {
+  if (!isoString) return '17:00';
+  const dt = new Date(isoString);
+  return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+}
+
+function isEndAfterStart(start: string, end: string) {
+  if (!start || !end) return false;
+  return end > start;
+}
+
 function ReceptionPortalContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
+  const [activeView, setActiveView] = useState<'desk' | 'doctors'>('desk');
   const [branches, setBranches] = useState<any[]>([]);
   const [doctors, setDoctors] = useState<any[]>([]);
   const [sessions, setSessions] = useState<any[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [queueData, setQueueData] = useState<any>(null);
+  const [stockAlerts, setStockAlerts] = useState<any>(null);
+
   const socketRef = useRef<Socket | null>(null);
   const selectedSessionRef = useRef<string>('');
 
+  // QR check-in
   const [qrInput, setQrInput] = useState('');
+  const [showCameraScanner, setShowCameraScanner] = useState(false);
+
+  // New Walk-In / Advance Booking form
+  const [bookingSource, setBookingSource] = useState<'WALK_IN' | 'RECEPTION'>('WALK_IN');
+  const [markPaid, setMarkPaid] = useState(true);
+  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'CARD' | 'BANK_TRANSFER'>('CASH');
+  const [patientLookup, setPatientLookup] = useState('');
+  const [patientMatches, setPatientMatches] = useState<any[]>([]);
+  const [selectedPatient, setSelectedPatient] = useState<any | null>(null);
   const [patientName, setPatientName] = useState('');
   const [patientMobile, setPatientMobile] = useState('');
   const [discountAmount, setDiscountAmount] = useState('');
   const [bookingNotes, setBookingNotes] = useState('');
-  const [patientLookup, setPatientLookup] = useState('');
-  const [patientMatches, setPatientMatches] = useState<any[]>([]);
-  const [selectedPatient, setSelectedPatient] = useState<any | null>(null);
-  const [showDirectory, setShowDirectory] = useState(false);
-  const [showCameraScanner, setShowCameraScanner] = useState(false);
-  const [bookingSource, setBookingSource] = useState<'WALK_IN' | 'RECEPTION'>('WALK_IN');
-  const [markPaid, setMarkPaid] = useState(true);
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'CARD' | 'BANK_TRANSFER'>('CASH');
-  const [collectingId, setCollectingId] = useState<string | null>(null);
+
+  // Queue collection & modals
   const [collectMethod, setCollectMethod] = useState<'CASH' | 'CARD' | 'BANK_TRANSFER'>('CASH');
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const [collectingId, setCollectingId] = useState<string | null>(null);
+  const [showDirectory, setShowDirectory] = useState(false);
   const [lastAppointmentId, setLastAppointmentId] = useState<string | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<ReceiptPayload | null>(null);
   const [printingId, setPrintingId] = useState<string | null>(null);
 
-  // Quick session activation defaults
-  const [sessionLabel, setSessionLabel] = useState('Evening Session');
-  const [startTime, setStartTime] = useState('17:00');
-  const [endTime, setEndTime] = useState('20:00');
+  // Status feedback
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  // Active session inline time editor
+  const [editingTime, setEditingTime] = useState(false);
+  const [editStartTime, setEditStartTime] = useState('17:00');
+  const [editEndTime, setEditEndTime] = useState('20:00');
+
+  // Today's Doctors view state
+  const [doctorSearch, setDoctorSearch] = useState('');
   const [maxPatients, setMaxPatients] = useState('30');
   const [sessionPaymentPolicy, setSessionPaymentPolicy] = useState<
     'PAY_AT_RECEPTION' | 'DEPOSIT' | 'FULL_PAYMENT'
   >('PAY_AT_RECEPTION');
-  const [activatingDoctorId, setActivatingDoctorId] = useState<string | null>(null);
+  const [defaultTimes, setDefaultTimes] = useState<DefaultSlotTimes>(INITIAL_SLOT_TIMES);
+  const [draftDefaultTimes, setDraftDefaultTimes] = useState<DefaultSlotTimes>(INITIAL_SLOT_TIMES);
+  const [showDefaultTimesEditor, setShowDefaultTimesEditor] = useState(false);
+  const [defaultTimesError, setDefaultTimesError] = useState('');
+  const [customTimes, setCustomTimes] = useState<Record<string, { start: string; end: string }>>({});
+  const [customTimeErrors, setCustomTimeErrors] = useState<Record<string, string>>({});
+  const [busySlotKey, setBusySlotKey] = useState<string | null>(null);
+
+  // Load persisted default session times from localStorage
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(DEFAULT_SLOT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.morning?.start && parsed?.noon?.start && parsed?.evening?.start) {
+          setDefaultTimes(parsed);
+          setDraftDefaultTimes(parsed);
+        }
+      }
+    } catch {
+      // ignore malformed localStorage
+    }
+  }, []);
+
+  async function loadStockAlerts() {
+    try {
+      const data = await apiFetch('/inventory/alerts');
+      setStockAlerts(data);
+    } catch {
+      setStockAlerts(null);
+    }
+  }
 
   async function loadDashboard() {
     const [b, d, s] = await Promise.all([
@@ -97,6 +211,9 @@ function ReceptionPortalContent() {
     setSessions(s);
     if (s.length > 0 && (!selectedSessionId || !s.some((item) => item.id === selectedSessionId))) {
       setSelectedSessionId(s[0].id);
+    } else if (s.length === 0) {
+      setSelectedSessionId('');
+      setQueueData(null);
     }
   }
 
@@ -112,6 +229,7 @@ function ReceptionPortalContent() {
   useEffect(() => {
     setCurrentUser(getStoredUser());
     loadDashboard().catch((err) => setError(err.message));
+    loadStockAlerts();
   }, []);
 
   useEffect(() => {
@@ -169,6 +287,7 @@ function ReceptionPortalContent() {
 
   useEffect(() => {
     if (!selectedSessionId) return;
+    setEditingTime(false);
     loadQueue(selectedSessionId).catch((err) => setError(err.message));
 
     const socket = socketRef.current;
@@ -181,105 +300,200 @@ function ReceptionPortalContent() {
   }, [selectedSessionId]);
 
   const activeSession = sessions.find((s) => s.id === selectedSessionId) || null;
-  const [doctorTimes, setDoctorTimes] = useState<Record<string, { start: string; end: string }>>({});
-  const [editingTime, setEditingTime] = useState(false);
-  const [editStartTime, setEditStartTime] = useState('17:00');
-  const [editEndTime, setEditEndTime] = useState('20:00');
 
-  function getDocTime(doctorId: string) {
-    return doctorTimes[doctorId] || { start: startTime, end: endTime };
+  const activeDoctorCount = useMemo(() => {
+    const ids = new Set(sessions.filter((s) => s.status !== 'CLOSED').map((s) => s.doctorId));
+    return ids.size;
+  }, [sessions]);
+
+  const filteredDoctors = useMemo(() => {
+    const q = doctorSearch.trim().toLowerCase();
+    if (!q) return doctors;
+    return doctors.filter((doc) => {
+      const nameMatch = doc.fullName?.toLowerCase().includes(q);
+      const specMatch = (doc.specialties || []).some((sp: any) =>
+        sp.specialty?.name?.toLowerCase().includes(q),
+      );
+      return nameMatch || specMatch;
+    });
+  }, [doctors, doctorSearch]);
+
+  const liveWaitingCount = useMemo(() => {
+    const entries = queueData?.entries ?? [];
+    return entries.filter((e: any) => e.status === 'WAITING' || e.status === 'BOOKED').length;
+  }, [queueData]);
+
+  const showStockSidebar = Boolean(
+    stockAlerts?.inventoryEnabled && stockAlerts?.receptionStockViewEnabled,
+  );
+
+  // ---- Today's Doctors handlers ----
+
+  function saveDefaultTimes() {
+    for (const slot of SLOT_META) {
+      const t = draftDefaultTimes[slot.key];
+      if (!isEndAfterStart(t.start, t.end)) {
+        setDefaultTimesError(`${slot.shortLabel} end time must be after start time.`);
+        return;
+      }
+    }
+    setDefaultTimesError('');
+    setDefaultTimes(draftDefaultTimes);
+    try {
+      window.localStorage.setItem(DEFAULT_SLOT_STORAGE_KEY, JSON.stringify(draftDefaultTimes));
+    } catch {
+      // ignore storage errors
+    }
+    setShowDefaultTimesEditor(false);
+    setMessage('Default session times updated.');
   }
 
-  function setDocTime(doctorId: string, field: 'start' | 'end', value: string) {
-    setDoctorTimes((prev) => ({
-      ...prev,
-      [doctorId]: {
-        ...(prev[doctorId] || { start: startTime, end: endTime }),
-        [field]: value,
-      },
-    }));
-  }
-
-  function applyTimePreset(label: string, start: string, end: string) {
-    setSessionLabel(label);
-    setStartTime(start);
-    setEndTime(end);
-  }
-
-  function toTimeInputValue(isoString?: string) {
-    if (!isoString) return '17:00';
-    const dt = new Date(isoString);
-    return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-  }
-
-  async function activateDoctorSession(doctor: any) {
+  async function createDoctorSession(
+    doctor: any,
+    label: string,
+    start: string,
+    end: string,
+    busyKey: string,
+  ) {
     const branchId = doctor.branches?.[0]?.branch?.id || branches[0]?.id;
     if (!branchId) {
-      setError('No clinic branch found. Please add a branch in the Owner Portal first.');
+      setError('No clinic branch found. Please add a branch in the Admin Portal first.');
       return;
     }
-
-    const docTime = getDocTime(doctor.id);
-    setActivatingDoctorId(doctor.id);
+    setBusySlotKey(busyKey);
     setError('');
     setMessage('');
     try {
       const dateStr = todayIsoDate();
-      const arrivalIso = new Date(`${dateStr}T${docTime.start}:00`).toISOString();
-      const expectedIso = new Date(`${dateStr}T${docTime.start}:00`).toISOString();
-      const endIso = new Date(`${dateStr}T${docTime.end}:00`).toISOString();
-
       const created = await apiFetch('/sessions', {
         method: 'POST',
         body: JSON.stringify({
           branchId,
           doctorId: doctor.id,
-          label: sessionLabel,
+          label,
           sessionDate: `${dateStr}T00:00:00.000Z`,
-          arrivalTime: arrivalIso,
-          expectedStartTime: expectedIso,
-          sessionEndTime: endIso,
+          arrivalTime: new Date(`${dateStr}T${start}:00`).toISOString(),
+          expectedStartTime: new Date(`${dateStr}T${start}:00`).toISOString(),
+          sessionEndTime: new Date(`${dateStr}T${end}:00`).toISOString(),
           avgConsultationMins: doctor.avgConsultationMins || 5,
           maxPatients: Number(maxPatients) || 30,
           onlinePaymentPolicy: sessionPaymentPolicy,
         }),
       });
-
       setMessage(
-        `Activated ${doctor.fullName} (${sessionLabel}: ${docTime.start}–${docTime.end}) for today.`,
+        `Added ${doctor.fullName} — ${label} (${formatShortTime(start)}–${formatShortTime(end)}).`,
       );
       await loadDashboard();
-      setSelectedSessionId(created.id);
+      if (!selectedSessionId) {
+        setSelectedSessionId(created.id);
+      }
     } catch (err: any) {
-      setError(err.message || 'Failed to activate doctor session');
+      setError(err.message || 'Failed to add session');
     } finally {
-      setActivatingDoctorId(null);
+      setBusySlotKey(null);
     }
   }
 
-  async function toggleDoctorCheckbox(doctor: any, existingSession?: any) {
-    if (!existingSession) {
-      await activateDoctorSession(doctor);
+  async function toggleDoctorSlot(doctor: any, slotKey: SlotKey) {
+    const meta = SLOT_META.find((s) => s.key === slotKey)!;
+    const existing = sessions.find(
+      (s) => s.doctorId === doctor.id && s.label === meta.apiLabel,
+    );
+    const busyKey = `${doctor.id}:${slotKey}`;
+
+    if (!existing) {
+      const t = defaultTimes[slotKey];
+      await createDoctorSession(doctor, meta.apiLabel, t.start, t.end, busyKey);
       return;
     }
 
-    // Toggle between OPEN and CLOSED/PAUSED when unchecking/checking
-    const nextStatus =
-      existingSession.status === 'CLOSED' || existingSession.status === 'PAUSED'
-        ? 'OPEN'
-        : 'PAUSED';
+    setBusySlotKey(busyKey);
+    setError('');
+    setMessage('');
     try {
-      setError('');
-      await apiFetch(`/sessions/${existingSession.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      setMessage(`${doctor.fullName} session set to ${nextStatus}.`);
+      if ((existing.bookedCount || 0) === 0) {
+        await apiFetch(`/sessions/${existing.id}`, { method: 'DELETE' });
+        setMessage(`Removed ${doctor.fullName} — ${meta.apiLabel}.`);
+        if (selectedSessionId === existing.id) {
+          setSelectedSessionId('');
+          setQueueData(null);
+        }
+      } else {
+        const nextStatus =
+          existing.status === 'PAUSED' || existing.status === 'CLOSED' ? 'OPEN' : 'PAUSED';
+        await apiFetch(`/sessions/${existing.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        setMessage(
+          `${doctor.fullName} (${meta.apiLabel}) has ${existing.bookedCount} patient(s) booked — set to ${nextStatus}.`,
+        );
+      }
       await loadDashboard();
     } catch (err: any) {
-      setError(err.message);
+      setError(err.message || 'Failed to update session');
+    } finally {
+      setBusySlotKey(null);
     }
   }
+
+  function getCustomTime(doctorId: string) {
+    return customTimes[doctorId] || { start: '10:00', end: '12:00' };
+  }
+
+  function setCustomTime(doctorId: string, field: 'start' | 'end', value: string) {
+    setCustomTimes((prev) => ({
+      ...prev,
+      [doctorId]: { ...(prev[doctorId] || { start: '10:00', end: '12:00' }), [field]: value },
+    }));
+    setCustomTimeErrors((prev) => ({ ...prev, [doctorId]: '' }));
+  }
+
+  async function addCustomSession(doctor: any) {
+    const t = getCustomTime(doctor.id);
+    if (!isEndAfterStart(t.start, t.end)) {
+      setCustomTimeErrors((prev) => ({
+        ...prev,
+        [doctor.id]: 'End time must be after start time.',
+      }));
+      return;
+    }
+    setCustomTimeErrors((prev) => ({ ...prev, [doctor.id]: '' }));
+    const label = `Custom (${formatShortTime(t.start)}–${formatShortTime(t.end)})`;
+    await createDoctorSession(doctor, label, t.start, t.end, `${doctor.id}:custom`);
+  }
+
+  async function removeOrPauseSession(session: any) {
+    setBusySlotKey(session.id);
+    setError('');
+    setMessage('');
+    try {
+      if ((session.bookedCount || 0) === 0) {
+        await apiFetch(`/sessions/${session.id}`, { method: 'DELETE' });
+        setMessage(`Deleted ${session.doctor?.fullName || 'Doctor'} — ${session.label}.`);
+        if (selectedSessionId === session.id) {
+          setSelectedSessionId('');
+          setQueueData(null);
+        }
+      } else {
+        const nextStatus = session.status === 'PAUSED' ? 'OPEN' : 'PAUSED';
+        await apiFetch(`/sessions/${session.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        setMessage(
+          `Session has ${session.bookedCount} booked patient(s) — set to ${nextStatus}.`,
+        );
+      }
+      await loadDashboard();
+    } catch (err: any) {
+      setError(err.message || 'Failed to update session');
+    } finally {
+      setBusySlotKey(null);
+    }
+  }
+
+  // ---- Active Session Controls ----
 
   async function updateActiveSession(patch: {
     status?: string;
@@ -308,6 +522,10 @@ function ReceptionPortalContent() {
   async function saveActiveSessionTime(e: React.FormEvent) {
     e.preventDefault();
     if (!activeSession) return;
+    if (!isEndAfterStart(editStartTime, editEndTime)) {
+      setError('Session end time must be after start time.');
+      return;
+    }
     const dateStr = new Date(activeSession.sessionDate).toISOString().slice(0, 10);
     await updateActiveSession({
       arrivalTime: new Date(`${dateStr}T${editStartTime}:00`).toISOString(),
@@ -329,7 +547,7 @@ function ReceptionPortalContent() {
       setError('');
       setMessage('');
       await apiFetch(`/sessions/${activeSession.id}`, { method: 'DELETE' });
-      setMessage(`Deleted session "${activeSession.doctor.fullName} — ${activeSession.label}".`);
+      setMessage(`Deleted "${activeSession.doctor.fullName} — ${activeSession.label}".`);
       setSelectedSessionId('');
       setQueueData(null);
       await loadDashboard();
@@ -337,6 +555,8 @@ function ReceptionPortalContent() {
       setError(err.message || 'Failed to delete session');
     }
   }
+
+  // ---- QR Check-In & Patient Registration ----
 
   async function performQrCheckIn(token: string) {
     const trimmed = token.trim();
@@ -351,6 +571,7 @@ function ReceptionPortalContent() {
         `QR Checked In: Queue #${res.queueEntry.queueNumber} (${res.queueEntry.patient?.fullName ?? 'Patient'}) is now WAITING with priority.`,
       );
       setQrInput('');
+      setActiveView('desk');
       if (selectedSessionId) await loadQueue(selectedSessionId);
     } catch (err: any) {
       setError(err.message);
@@ -365,7 +586,7 @@ function ReceptionPortalContent() {
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedSessionId) {
-      setError('Please activate and select a doctor session first.');
+      setError("Please select an active doctor session first (open Today's Doctors tab).");
       return;
     }
     try {
@@ -387,7 +608,7 @@ function ReceptionPortalContent() {
         }),
       });
       setMessage(
-        `Registered! Queue #${res.queueNumber} (${res.queueStatus} · ${markPaid ? 'PAID' : 'UNPAID — Pay on Arrival'}) · Chit: ${res.channelChitNumber} · QR: ${res.qrToken}`,
+        `Registered Queue #${res.queueNumber} (${res.queueStatus} · ${markPaid ? 'PAID' : 'UNPAID — On Arrival'}) · Chit ${res.channelChitNumber}`,
       );
       setLastAppointmentId(res.appointmentId);
       setPatientName('');
@@ -403,6 +624,8 @@ function ReceptionPortalContent() {
       setError(err.message);
     }
   }
+
+  // ---- Queue Actions & Receipts ----
 
   async function openReceipt(appointmentId: string, type: 'CHANNELING_CHIT' | 'PAYMENT_RECEIPT') {
     setPrintingId(`${appointmentId}:${type}`);
@@ -456,8 +679,7 @@ function ReceptionPortalContent() {
   }
 
   async function cancelAppointment(appointmentId: string, queueNumber: number) {
-    const confirmed = window.confirm(`Cancel appointment for Queue #${queueNumber}?`);
-    if (!confirmed) return;
+    if (!window.confirm(`Cancel appointment for Queue #${queueNumber}?`)) return;
     setError('');
     try {
       await apiFetch(`/appointments/${appointmentId}/cancel`, {
@@ -484,7 +706,7 @@ function ReceptionPortalContent() {
         }),
       });
       setLastAppointmentId(appointmentId);
-      setMessage(`Payment collected (${collectMethod}) for Queue #${queueNumber}. You can now print the Payment Receipt.`);
+      setMessage(`Payment collected (${collectMethod}) for Queue #${queueNumber}.`);
       await loadQueue(selectedSessionId);
     } catch (err: any) {
       setError(err.message || 'Failed to record payment');
@@ -493,857 +715,1221 @@ function ReceptionPortalContent() {
     }
   }
 
+  const queueEntries = queueData?.entries ?? [];
+
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4">
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">Reception Desk</h1>
-            <p className="text-xs text-slate-500">
-              {currentUser
-                ? `${currentUser.fullName} · Today's Doctors · QR Arrival Check-In · Live Queue`
-                : 'Daily Doctor Activation · QR Check-In · Walk-In & Advance Channeling'}
-            </p>
+    <div className="flex min-h-screen flex-col bg-[#f6f7f9] text-[#111827] lg:h-screen lg:overflow-hidden">
+      {/* ===== TOP BAR (60px) ===== */}
+      <header className="shrink-0 border-b border-[#e2e8f0] bg-white px-4 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Left: Title + Segmented Tabs */}
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="leading-tight">
+              <h1 className="text-[15px] font-bold tracking-tight text-[#111827]">
+                Reception Desk
+              </h1>
+              <p className="text-[11px] text-[#64748b]">
+                {currentUser?.fullName || 'Reception'} · {formatReadableToday()}
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-[10px] bg-[#eef1f4] p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setActiveView('desk')}
+                className={`rounded-[7px] px-3 py-1.5 transition ${
+                  activeView === 'desk'
+                    ? 'bg-white text-[#111827] shadow-sm'
+                    : 'text-[#475569] hover:text-[#111827]'
+                }`}
+              >
+                Reception Desk
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('doctors')}
+                className={`inline-flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 transition ${
+                  activeView === 'doctors'
+                    ? 'bg-white text-[#111827] shadow-sm'
+                    : 'text-[#475569] hover:text-[#111827]'
+                }`}
+              >
+                <span>Today&apos;s Doctors</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                    activeDoctorCount > 0
+                      ? 'bg-[#e9f7f3] text-[#1d5c53]'
+                      : 'bg-[#e2e8f0] text-[#475569]'
+                  }`}
+                >
+                  {activeDoctorCount}
+                </span>
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-3 text-sm">
+
+          {/* Center: Prominent Arrival QR Check-In Bar */}
+          <form
+            onSubmit={handleQrCheckIn}
+            className="flex min-w-[260px] max-w-[520px] flex-1 items-center gap-1.5"
+          >
+            <div className="relative flex-1">
+              <QrCode className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2f7f73]" />
+              <input
+                value={qrInput}
+                onChange={(e) => setQrInput(e.target.value)}
+                placeholder="Scan or enter arrival QR token (QR-A1B2C3…)"
+                className="w-full rounded-lg border-2 border-[#2f7f73] bg-white py-1.5 pl-8 pr-3 font-mono text-xs text-[#111827] placeholder:font-sans placeholder:text-[#94a3b8] focus:outline-none focus:ring-2 focus:ring-[#2f7f73]/25"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCameraScanner(true)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-1.5 text-xs font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
+              title="Scan QR with Webcam / Tablet Camera"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Camera</span>
+            </button>
+            <button
+              type="submit"
+              className="shrink-0 rounded-lg bg-[#2f7f73] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#25685e]"
+            >
+              Check In
+            </button>
+          </form>
+
+          {/* Right: Utility Navigation */}
+          <div className="flex items-center gap-1.5 text-xs font-medium">
             <button
               type="button"
               onClick={() => setShowDirectory(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
             >
-              <Users className="h-4 w-4" /> Patients
+              <Users className="h-3.5 w-3.5 text-[#64748b]" />
+              <span>Patients</span>
             </button>
-            <Link href="/admin" className="rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100">
+            <Link
+              href="/admin"
+              className="rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
+            >
               Admin Portal
             </Link>
             <Link
               href="/tv"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-[#334155] hover:bg-[#f8fafc]"
             >
-              <Tv className="h-4 w-4" /> Waiting Room TV
+              <Tv className="h-3.5 w-3.5 text-[#64748b]" />
+              <span className="hidden xl:inline">Waiting Room TV</span>
+              <span className="xl:hidden">TV</span>
             </Link>
-            <Link href="/login" onClick={() => { void logoutSession(); }} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-white">
-              <LogOut className="h-4 w-4" /> Logout
+            <Link
+              href="/login"
+              onClick={() => {
+                void logoutSession();
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#111827] px-2.5 py-1.5 font-semibold text-white hover:bg-[#1f2937]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Logout</span>
             </Link>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6">
-        <ReceptionStockWidget />
-        {error && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
-            {error}
-          </div>
-        )}
-        {message && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-medium text-teal-900">
-            <span>{message}</span>
-            {lastAppointmentId && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openReceipt(lastAppointmentId, 'CHANNELING_CHIT')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                >
-                  <Printer className="h-3.5 w-3.5" /> Print 80mm Chit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openReceipt(lastAppointmentId, 'PAYMENT_RECEIPT')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100"
-                >
-                  <Receipt className="h-3.5 w-3.5" /> Payment Receipt
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Daily Doctor Activation Panel */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-                <CalendarCheck className="h-4 w-4 text-teal-600" /> Today&apos;s Doctors ({todayIsoDate()})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Check a doctor to activate their session for today, or add an extra session (e.g. Morning + Evening).
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => applyTimePreset('Morning Session', '08:30', '11:30')}
-                  className={`rounded-md px-2 py-1 font-semibold ${
-                    sessionLabel === 'Morning Session' ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  Morning (8:30–11:30)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyTimePreset('Afternoon Session', '13:30', '16:00')}
-                  className={`rounded-md px-2 py-1 font-semibold ${
-                    sessionLabel === 'Afternoon Session' ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  Afternoon (1:30–4:00)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyTimePreset('Evening Session', '17:00', '20:00')}
-                  className={`rounded-md px-2 py-1 font-semibold ${
-                    sessionLabel === 'Evening Session' ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  Evening (5:00–8:00)
-                </button>
-              </div>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2 py-1.5"
-                title="Default Session Start Time"
-              />
-              <span className="text-slate-400">to</span>
-              <input
-                type="time"
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2 py-1.5"
-                title="Default Session End Time"
-              />
-              <input
-                type="number"
-                min={1}
-                value={maxPatients}
-                onChange={(e) => setMaxPatients(e.target.value)}
-                className="w-16 rounded-lg border border-slate-300 px-2 py-1.5"
-                title="Max Patients"
-              />
-              <span className="text-slate-500">max</span>
-              <select
-                value={sessionPaymentPolicy}
-                onChange={(e) => setSessionPaymentPolicy(e.target.value as any)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-medium"
-                title="Online Payment Policy"
+      {/* ===== COMPACT TOAST / STATUS STRIP ===== */}
+      {(error || message) && (
+        <div className="shrink-0 px-3 pt-2">
+          {error && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => setError('')}
+                className="rounded p-0.5 text-amber-700 hover:bg-amber-100"
               >
-                <option value="PAY_AT_RECEPTION">Pay at Reception</option>
-                <option value="DEPOSIT">Online Deposit</option>
-                <option value="FULL_PAYMENT">Online Full Payment</option>
-              </select>
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
-          </div>
-
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {doctors.map((doc) => {
-              const docSessions = sessions.filter((s) => s.doctorId === doc.id);
-              const primarySession = docSessions[0];
-              const isActiveToday =
-                primarySession &&
-                (primarySession.status === 'OPEN' || primarySession.status === 'IN_PROGRESS');
-              const docTime = getDocTime(doc.id);
-
-              return (
-                <div
-                  key={doc.id}
-                  className={`flex flex-col justify-between gap-2.5 rounded-xl border p-3.5 transition ${
-                    isActiveToday
-                      ? 'border-teal-300 bg-teal-50/40'
-                      : 'border-slate-200 bg-slate-50/50'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <label className="flex flex-1 cursor-pointer items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(isActiveToday)}
-                        disabled={activatingDoctorId === doc.id}
-                        onChange={() => toggleDoctorCheckbox(doc, primarySession)}
-                        className="mt-1 h-4 w-4 rounded border-slate-300 accent-teal-600"
-                      />
-                      <div>
-                        <div className="text-sm font-semibold text-slate-900">{doc.fullName}</div>
-                        <div className="text-xs text-slate-500">
-                          {doc.specialties?.map((sp: any) => sp.specialty?.name).join(', ') || 'General'}
-                        </div>
-                        <div className="mt-1 text-xs">
-                          {docSessions.length > 0 ? (
-                            <span className="font-medium text-teal-700">
-                              {docSessions.length} session(s) today · {primarySession.status}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">Not active today</span>
-                          )}
-                        </div>
-                      </div>
-                    </label>
+          )}
+          {message && (
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#bfe3da] bg-[#eefaf7] px-3 py-1.5 text-xs font-medium text-[#1d5c53]">
+              <span>{message}</span>
+              <div className="flex items-center gap-1.5">
+                {lastAppointmentId && (
+                  <>
                     <button
                       type="button"
-                      disabled={activatingDoctorId === doc.id}
-                      onClick={() => activateDoctorSession(doc)}
-                      title="Add session for this doctor with the time below"
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                      onClick={() => openReceipt(lastAppointmentId, 'CHANNELING_CHIT')}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1f2937]"
                     >
-                      <Plus className="h-3.5 w-3.5" /> Session
+                      <Printer className="h-3 w-3" /> Print 80mm Chit
                     </button>
-                  </div>
-
-                  {/* Per-doctor quick time selector */}
-                  <div className="flex items-center gap-1.5 border-t border-slate-200/70 pt-2 text-[11px] text-slate-600">
-                    <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                    <input
-                      type="time"
-                      value={docTime.start}
-                      onChange={(e) => setDocTime(doc.id, 'start', e.target.value)}
-                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
-                      title={`${doc.fullName} start time`}
-                    />
-                    <span>to</span>
-                    <input
-                      type="time"
-                      value={docTime.end}
-                      onChange={(e) => setDocTime(doc.id, 'end', e.target.value)}
-                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
-                      title={`${doc.fullName} end time`}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-            {doctors.length === 0 && (
-              <p className="text-sm text-slate-500">No doctors registered yet.</p>
-            )}
-          </div>
-        </section>
-
-        {/* Active Session Selector + QR Scanner Check-In */}
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Active Doctor Session
-            </label>
-            <select
-              value={selectedSessionId}
-              onChange={(e) => setSelectedSessionId(e.target.value)}
-              className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
-            >
-              {sessions.length === 0 ? (
-                <option value="">— Activate a doctor above to start —</option>
-              ) : (
-                sessions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.doctor.fullName} — {s.label} [{s.status}] ({s.bookedCount}/{s.maxPatients})
-                  </option>
-                ))
-              )}
-            </select>
-
-            {activeSession && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                {activeSession.actualArrivalTime ? (
-                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2.5 py-1 font-medium text-emerald-800">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Arrived{' '}
-                    {new Date(activeSession.actualArrivalTime).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => updateActiveSession({ markArrived: true })}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-medium text-emerald-800 hover:bg-emerald-100"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Mark Doctor Arrived
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => openReceipt(lastAppointmentId, 'PAYMENT_RECEIPT')}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#9fd3c9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1d5c53] hover:bg-[#e9f7f3]"
+                    >
+                      <Receipt className="h-3 w-3" /> Payment Receipt
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
-                  onClick={() => updateActiveSession({ delayMinutes: (activeSession.delayMinutes || 0) + 15 })}
-                  className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100"
+                  onClick={() => setMessage('')}
+                  className="rounded p-0.5 text-[#1d5c53] hover:bg-[#d8f1ea]"
                 >
-                  <Clock className="h-3.5 w-3.5" /> +15m Delay ({activeSession.delayMinutes || 0}m)
-                </button>
-                {activeSession.status === 'PAUSED' ? (
-                  <button
-                    type="button"
-                    onClick={() => updateActiveSession({ status: 'OPEN' })}
-                    className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2.5 py-1 font-medium text-emerald-800 hover:bg-emerald-100"
-                  >
-                    <PlayCircle className="h-3.5 w-3.5" /> Resume
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => updateActiveSession({ status: 'PAUSED' })}
-                    className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-200"
-                  >
-                    <PauseCircle className="h-3.5 w-3.5" /> Pause
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditStartTime(toTimeInputValue(activeSession.expectedStartTime));
-                    setEditEndTime(toTimeInputValue(activeSession.sessionEndTime));
-                    setEditingTime((v) => !v);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  <Pencil className="h-3.5 w-3.5" /> Edit Time (
-                  {new Date(activeSession.expectedStartTime).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                  –
-                  {new Date(activeSession.sessionEndTime).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                  )
-                </button>
-                <button
-                  type="button"
-                  onClick={() => updateActiveSession({ status: 'CLOSED' })}
-                  className="inline-flex items-center gap-1 rounded-md bg-red-50 px-2.5 py-1 font-medium text-red-700 hover:bg-red-100"
-                >
-                  <XCircle className="h-3.5 w-3.5" /> Close Session
-                </button>
-                <button
-                  type="button"
-                  onClick={deleteActiveSession}
-                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-100"
-                  title="Delete session (only if 0 patients booked)"
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete Session
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-            )}
+            </div>
+          )}
+        </div>
+      )}
 
+      {/* ================================================================= */}
+      {/* VIEW 1: RECEPTION DESK (ONE SCREEN)                               */}
+      {/* ================================================================= */}
+      {activeView === 'desk' ? (
+        <main className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:overflow-hidden">
+          {/* Active Doctor Sessions Strip */}
+          <section className="shrink-0 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {sessions.length === 0 ? (
+                <div className="flex flex-1 flex-wrap items-center justify-between gap-2 py-1 text-xs text-[#64748b]">
+                  <span>
+                    No active session. Open the <strong>Today&apos;s Doctors</strong> tab to select.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('doctors')}
+                    className="rounded-lg bg-[#2f7f73] px-3 py-1.5 font-semibold text-white hover:bg-[#25685e]"
+                  >
+                    Select Today&apos;s Doctors
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-1 items-center gap-2 overflow-x-auto pb-0.5">
+                  {sessions.map((s) => {
+                    const isSelected = s.id === selectedSessionId;
+                    const countLabel = isSelected
+                      ? `${liveWaitingCount} waiting`
+                      : `${s._count?.queueEntries ?? s.bookedCount ?? 0} in queue`;
+
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setSelectedSessionId(s.id)}
+                        className={`flex min-w-[172px] shrink-0 flex-col items-start rounded-[10px] px-3 py-1.5 text-left transition ${
+                          isSelected
+                            ? 'border-2 border-[#2f7f73] bg-[#e9f7f3]'
+                            : 'border border-[#e2e8f0] bg-[#f8fafc] hover:border-[#cbd5e1] hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1.5">
+                          <span
+                            className={`truncate text-xs font-bold ${
+                              isSelected ? 'text-[#1d5c53]' : 'text-[#111827]'
+                            }`}
+                          >
+                            {s.doctor?.fullName}
+                          </span>
+                          {s.status !== 'OPEN' && s.status !== 'IN_PROGRESS' && (
+                            <span className="shrink-0 rounded bg-slate-200 px-1 py-0.2 text-[9px] font-bold text-slate-700">
+                              {s.status}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#475569]">
+                          <span>{formatSessionTimeRange(s)}</span>
+                          <span>·</span>
+                          <span className="font-semibold text-[#1d5c53]">{countLabel}</span>
+                          {(s.delayMinutes || 0) > 0 && (
+                            <span className="rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800">
+                              +{s.delayMinutes}m
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Active Session Inline Quick Controls */}
+              {activeSession && (
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-[#f1f5f9] pt-1.5 text-[11px] xl:border-l xl:border-t-0 xl:pl-2.5 xl:pt-0">
+                  {activeSession.actualArrivalTime ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-[#e9f7f3] px-2 py-1 font-semibold text-[#1d5c53]">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Arrived {formatIsoShortTime(activeSession.actualArrivalTime)}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => updateActiveSession({ markArrived: true })}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#9fd3c9] bg-[#eefaf7] px-2 py-1 font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
+                    >
+                      <CheckCircle2 className="h-3 w-3" /> Mark Arrived
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveSession({ delayMinutes: (activeSession.delayMinutes || 0) + 15 })
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    <Clock className="h-3 w-3" /> +15m ({activeSession.delayMinutes || 0}m)
+                  </button>
+
+                  {activeSession.status === 'PAUSED' ? (
+                    <button
+                      type="button"
+                      onClick={() => updateActiveSession({ status: 'OPEN' })}
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      <PlayCircle className="h-3 w-3" /> Resume
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => updateActiveSession({ status: 'PAUSED' })}
+                      className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-200"
+                    >
+                      <PauseCircle className="h-3 w-3" /> Pause
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditStartTime(toTimeInputValue(activeSession.expectedStartTime));
+                      setEditEndTime(toTimeInputValue(activeSession.sessionEndTime));
+                      setEditingTime((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 font-semibold text-[#334155] hover:bg-[#f8fafc]"
+                  >
+                    <Pencil className="h-3 w-3" /> Time
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => updateActiveSession({ status: 'CLOSED' })}
+                    className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-1 font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <XCircle className="h-3 w-3" /> Close
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={deleteActiveSession}
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-1 font-semibold text-rose-700 hover:bg-rose-50"
+                    title="Delete session (only if 0 patients booked)"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Inline Active Session Time Editor */}
             {activeSession && editingTime && (
               <form
                 onSubmit={saveActiveSessionTime}
-                className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-teal-200 bg-teal-50/40 p-2.5 text-xs"
+                className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#bfe3da] bg-[#eefaf7] px-3 py-1.5 text-xs"
               >
-                <span className="font-semibold text-teal-900">Set Time:</span>
+                <span className="font-semibold text-[#1d5c53]">
+                  Edit {activeSession.doctor?.fullName} time:
+                </span>
                 <input
                   type="time"
                   required
                   value={editStartTime}
                   onChange={(e) => setEditStartTime(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1"
+                  className="rounded border border-[#cbd5e1] bg-white px-2 py-0.5 text-xs"
                 />
-                <span>to</span>
+                <span className="text-[#64748b]">to</span>
                 <input
                   type="time"
                   required
                   value={editEndTime}
                   onChange={(e) => setEditEndTime(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1"
+                  className="rounded border border-[#cbd5e1] bg-white px-2 py-0.5 text-xs"
                 />
                 <button
                   type="submit"
-                  className="rounded-md bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700"
+                  className="rounded-md bg-[#2f7f73] px-2.5 py-1 font-semibold text-white hover:bg-[#25685e]"
                 >
-                  Save Time
+                  Save
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingTime(false)}
-                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-700"
+                  className="rounded-md border border-[#cbd5e1] bg-white px-2 py-1 text-[#475569]"
                 >
                   Cancel
                 </button>
               </form>
             )}
-          </div>
+          </section>
 
-          <form onSubmit={handleQrCheckIn} className="rounded-2xl border border-teal-200 bg-white p-5">
-            <label className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-teal-700">
-              <QrCode className="h-4 w-4" /> Scan Patient Booking QR Code on Arrival
-            </label>
-            <div className="mt-2 flex gap-2">
-              <input
-                value={qrInput}
-                onChange={(e) => setQrInput(e.target.value)}
-                placeholder="Scan or enter QR token (e.g. QR-A1B2C3...)"
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-teal-600 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setShowCameraScanner(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-100"
-                title="Scan QR with Webcam / Tablet Camera"
-              >
-                <Camera className="h-4 w-4" /> Camera
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700"
-              >
-                Check In
-              </button>
-            </div>
-          </form>
-        </div>
+          {/* 3-Column Main Workspace */}
+          <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+            {/* LEFT (310px): New Walk-In / Booking */}
+            <form
+              onSubmit={handleRegister}
+              className="flex w-full shrink-0 flex-col justify-between gap-3 rounded-xl border border-[#e2e8f0] bg-white p-3.5 lg:w-[310px] lg:overflow-y-auto"
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="flex items-center gap-1.5 text-sm font-bold text-[#111827]">
+                    <UserPlus className="h-4 w-4 text-[#2f7f73]" />
+                    New Walk-In / Booking
+                  </h2>
+                  {activeSession && (
+                    <span className="rounded bg-[#eef1f4] px-1.5 py-0.5 text-[10px] font-semibold text-[#475569]">
+                      {activeSession.bookedCount}/{activeSession.maxPatients}
+                    </span>
+                  )}
+                </div>
 
-        <div className="grid gap-6 lg:grid-cols-3">
-          {/* Quick Registration Form */}
-          <form onSubmit={handleRegister} className="h-fit space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
-            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-              <UserPlus className="h-4 w-4 text-teal-600" /> New Walk-In / Channel Booking
-            </h2>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setBookingSource('WALK_IN');
-                  setMarkPaid(true);
-                }}
-                className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
-                  bookingSource === 'WALK_IN'
-                    ? 'border-teal-600 bg-teal-50 text-teal-800'
-                    : 'border-slate-200 text-slate-600'
-                }`}
-              >
-                Walk-In (Arrived Now)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setBookingSource('RECEPTION');
-                  setMarkPaid(false);
-                }}
-                className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
-                  bookingSource === 'RECEPTION'
-                    ? 'border-teal-600 bg-teal-50 text-teal-800'
-                    : 'border-slate-200 text-slate-600'
-                }`}
-              >
-                Advance Booking
-              </button>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Payment Timing</label>
-              <div className="mt-1 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setMarkPaid(false)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                    !markPaid
-                      ? 'border-amber-500 bg-amber-50 text-amber-800'
-                      : 'border-slate-200 text-slate-600'
-                  }`}
-                >
-                  Pay on Arrival
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMarkPaid(true)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                    markPaid
-                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
-                      : 'border-slate-200 text-slate-600'
-                  }`}
-                >
-                  Paid Now
-                </button>
-              </div>
-              {markPaid && (
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value as any)}
-                  className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium"
-                >
-                  <option value="CASH">Cash</option>
-                  <option value="CARD">Card</option>
-                  <option value="BANK_TRANSFER">Bank Transfer</option>
-                </select>
-              )}
-            </div>
-            {/* Returning Patient Search */}
-            <div className="relative">
-              <label className="block text-xs font-medium text-slate-700">
-                Search Returning Patient (optional)
-              </label>
-              {selectedPatient ? (
-                <div className="mt-1 flex items-center justify-between rounded-lg border border-teal-300 bg-teal-50 px-3 py-2 text-xs">
-                  <div>
-                    <div className="font-semibold text-teal-900">{selectedPatient.fullName}</div>
-                    <div className="text-teal-700">
-                      {selectedPatient.patientCode} · {selectedPatient.mobile}
-                    </div>
-                  </div>
+                {/* Walk-In vs Advance */}
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedPatient(null);
-                      setPatientLookup('');
+                      setBookingSource('WALK_IN');
+                      setMarkPaid(true);
                     }}
-                    className="rounded border border-teal-300 bg-white px-2 py-0.5 font-semibold text-teal-800 hover:bg-teal-100"
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                      bookingSource === 'WALK_IN'
+                        ? 'border-[#2f7f73] bg-[#e9f7f3] text-[#1d5c53]'
+                        : 'border-[#e2e8f0] bg-white text-[#475569] hover:bg-[#f8fafc]'
+                    }`}
                   >
-                    Clear
+                    Walk-In (Now)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBookingSource('RECEPTION');
+                      setMarkPaid(false);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                      bookingSource === 'RECEPTION'
+                        ? 'border-[#2f7f73] bg-[#e9f7f3] text-[#1d5c53]'
+                        : 'border-[#e2e8f0] bg-white text-[#475569] hover:bg-[#f8fafc]'
+                    }`}
+                  >
+                    Advance
                   </button>
                 </div>
-              ) : (
-                <>
-                  <div className="relative mt-1">
-                    <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+
+                {/* On Arrival vs Paid Now + Method */}
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setMarkPaid(false)}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                        !markPaid
+                          ? 'border-amber-500 bg-amber-50 text-amber-900'
+                          : 'border-[#e2e8f0] bg-white text-[#475569] hover:bg-[#f8fafc]'
+                      }`}
+                    >
+                      On Arrival
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMarkPaid(true)}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                        markPaid
+                          ? 'border-[#2f7f73] bg-[#e9f7f3] text-[#1d5c53]'
+                          : 'border-[#e2e8f0] bg-white text-[#475569] hover:bg-[#f8fafc]'
+                      }`}
+                    >
+                      Paid Now
+                    </button>
+                  </div>
+                  {markPaid && (
+                    <select
+                      value={paymentMethod}
+                      onChange={(e) => setPaymentMethod(e.target.value as any)}
+                      className="w-full rounded-lg border border-[#cbd5e1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827]"
+                    >
+                      <option value="CASH">Cash</option>
+                      <option value="CARD">Card</option>
+                      <option value="BANK_TRANSFER">Bank Transfer</option>
+                    </select>
+                  )}
+                </div>
+
+                {/* Returning Patient Search */}
+                <div className="relative">
+                  {selectedPatient ? (
+                    <div className="flex items-center justify-between rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-[#1d5c53]">
+                          {selectedPatient.fullName}
+                        </div>
+                        <div className="text-[11px] text-[#2f7f73]">
+                          {selectedPatient.patientCode} · {selectedPatient.mobile}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPatient(null);
+                          setPatientLookup('');
+                        }}
+                        className="ml-2 shrink-0 rounded border border-[#9fd3c9] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1d5c53] hover:bg-[#e9f7f3]"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94a3b8]" />
+                        <input
+                          value={patientLookup}
+                          onChange={(e) => setPatientLookup(e.target.value)}
+                          placeholder="Search returning: name, mobile, PAT-…"
+                          className="w-full rounded-lg border border-[#cbd5e1] py-1.5 pl-8 pr-2.5 text-xs focus:border-[#2f7f73] focus:outline-none"
+                        />
+                      </div>
+                      {patientMatches.length > 0 && (
+                        <div className="absolute z-20 mt-1 max-h-40 w-full overflow-y-auto rounded-lg border border-[#cbd5e1] bg-white shadow-lg">
+                          {patientMatches.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedPatient(p);
+                                setPatientName(p.fullName);
+                                setPatientMobile(p.mobile);
+                                setPatientMatches([]);
+                              }}
+                              className="flex w-full items-center justify-between border-b border-slate-100 px-2.5 py-2 text-left text-xs last:border-b-0 hover:bg-[#eefaf7]"
+                            >
+                              <span className="truncate font-semibold text-[#111827]">
+                                {p.fullName}
+                              </span>
+                              <span className="ml-2 shrink-0 text-[11px] text-[#64748b]">
+                                {p.mobile}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* New Patient Details */}
+                {!selectedPatient && (
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#475569]">
+                        Patient full name
+                      </label>
+                      <input
+                        required
+                        value={patientName}
+                        onChange={(e) => setPatientName(e.target.value)}
+                        placeholder="e.g. Nimal Perera"
+                        className="mt-0.5 w-full rounded-lg border border-[#cbd5e1] px-2.5 py-1.5 text-xs focus:border-[#2f7f73] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#475569]">
+                        Mobile number
+                      </label>
+                      <input
+                        required
+                        value={patientMobile}
+                        onChange={(e) => setPatientMobile(e.target.value)}
+                        placeholder="07X XXX XXXX"
+                        className="mt-0.5 w-full rounded-lg border border-[#cbd5e1] px-2.5 py-1.5 text-xs focus:border-[#2f7f73] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Discount + Notes */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#475569]">
+                      Discount (LKR)
+                    </label>
                     <input
-                      value={patientLookup}
-                      onChange={(e) => setPatientLookup(e.target.value)}
-                      placeholder="Type name, mobile, or PAT-..."
-                      className="w-full rounded-lg border border-slate-300 py-2 pl-8 pr-3 text-xs focus:border-teal-600 focus:outline-none"
+                      type="number"
+                      min={0}
+                      value={discountAmount}
+                      onChange={(e) => setDiscountAmount(e.target.value)}
+                      placeholder="0"
+                      className="mt-0.5 w-full rounded-lg border border-[#cbd5e1] px-2.5 py-1.5 text-xs focus:border-[#2f7f73] focus:outline-none"
                     />
                   </div>
-                  {patientMatches.length > 0 && (
-                    <div className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-sm">
-                      {patientMatches.map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedPatient(p);
-                            setPatientName(p.fullName);
-                            setPatientMobile(p.mobile);
-                            setPatientMatches([]);
-                          }}
-                          className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-teal-50"
-                        >
-                          <span className="font-semibold text-slate-900">{p.fullName}</span>
-                          <span className="text-slate-500">
-                            {p.patientCode} · {p.mobile}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            {!selectedPatient && (
-              <>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700">Patient Full Name</label>
-                  <input
-                    required
-                    value={patientName}
-                    onChange={(e) => setPatientName(e.target.value)}
-                    placeholder="Patient name"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#475569]">
+                      Notes
+                    </label>
+                    <input
+                      value={bookingNotes}
+                      onChange={(e) => setBookingNotes(e.target.value)}
+                      placeholder="Optional"
+                      className="mt-0.5 w-full rounded-lg border border-[#cbd5e1] px-2.5 py-1.5 text-xs focus:border-[#2f7f73] focus:outline-none"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700">Mobile Number</label>
-                  <input
-                    required
-                    value={patientMobile}
-                    onChange={(e) => setPatientMobile(e.target.value)}
-                    placeholder="07X XXX XXXX"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
+              </div>
+
+              <button
+                type="submit"
+                disabled={!selectedSessionId}
+                className="mt-2 w-full rounded-lg bg-[#2f7f73] px-3 py-2.5 text-xs font-bold text-white transition hover:bg-[#25685e] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Register &amp; Allocate Queue #
+              </button>
+            </form>
+
+            {/* CENTER (flex-1): Live Session Queue Table */}
+            <section className="flex min-h-[320px] min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#e2e8f0] bg-white">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e2e8f0] px-4 py-2.5">
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-bold text-[#111827]">
+                    {activeSession
+                      ? `${activeSession.doctor?.fullName} · ${formatSessionTimeRange(activeSession)} · ${queueEntries.length} patients`
+                      : 'Live Session Queue (0 patients)'}
+                  </h2>
                 </div>
-              </>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Discount (LKR)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={discountAmount}
-                  onChange={(e) => setDiscountAmount(e.target.value)}
-                  placeholder="0"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
-                />
+                <div className="flex items-center gap-1.5 text-xs text-[#475569]">
+                  <span>Collect via</span>
+                  <select
+                    value={collectMethod}
+                    onChange={(e) => setCollectMethod(e.target.value as any)}
+                    className="rounded-md border border-[#cbd5e1] bg-white px-2 py-1 text-xs font-semibold text-[#111827]"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="CARD">Card</option>
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Notes (optional)</label>
-                <input
-                  value={bookingNotes}
-                  onChange={(e) => setBookingNotes(e.target.value)}
-                  placeholder="e.g. Senior discount"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={!selectedSessionId}
-              className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-            >
-              Register &amp; Allocate Queue #
-            </button>
-          </form>
 
-          {/* Live Session Queue Table */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-2">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-900">
-                Live Session Queue ({queueData?.entries?.length ?? 0} patients)
-              </h2>
-              <div className="flex items-center gap-2 text-xs text-slate-600">
-                <span>Collect via:</span>
-                <select
-                  value={collectMethod}
-                  onChange={(e) => setCollectMethod(e.target.value as any)}
-                  className="rounded-md border border-slate-300 px-2 py-1 text-xs font-medium"
-                >
-                  <option value="CASH">Cash</option>
-                  <option value="CARD">Card</option>
-                  <option value="BANK_TRANSFER">Bank Transfer</option>
-                </select>
-              </div>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="py-2 pr-3">No.</th>
-                    <th className="py-2 pr-3">Patient</th>
-                    <th className="py-2 pr-3">Queue Status</th>
-                    <th className="py-2 pr-3">Payment</th>
-                    <th className="py-2">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {(queueData?.entries ?? []).map((entry: any) => {
-                    const settledPayments = (entry.appointment.payments || []).filter(
-                      (p: any) => p.status === 'PAID' || p.status === 'PARTIALLY_PAID',
-                    );
-                    const totalPaid = settledPayments.reduce(
-                      (sum: number, p: any) => sum + Number(p.amount),
-                      0,
-                    );
-                    const totalPayable = Number(entry.appointment.totalPayable);
-                    const balanceDue = Math.max(0, totalPayable - totalPaid);
-                    const latestMethod = settledPayments[0]?.method || 'CASH';
-                    const refundedPayment = (entry.appointment.payments || []).find(
-                      (p: any) => p.status === 'REFUNDED',
-                    );
-                    const isPaid = totalPaid > 0 && balanceDue <= 0;
-                    const isPartial = totalPaid > 0 && balanceDue > 0;
-                    const isRefunded = Boolean(refundedPayment) && totalPaid === 0;
+              <div className="flex-1 overflow-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 z-10 border-b border-[#e2e8f0] bg-[#f8fafc] text-[11px] font-semibold uppercase tracking-wide text-[#64748b]">
+                    <tr>
+                      <th className="px-3 py-2">No.</th>
+                      <th className="px-3 py-2">Patient</th>
+                      <th className="px-3 py-2">Queue Status</th>
+                      <th className="px-3 py-2">Payment</th>
+                      <th className="px-3 py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#f1f5f9]">
+                    {queueEntries.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-12 text-center text-xs text-[#64748b]">
+                          {activeSession
+                            ? 'No patients in this session queue yet. Register a walk-in or scan a QR token above.'
+                            : "Select a doctor session above or open Today's Doctors to activate a session."}
+                        </td>
+                      </tr>
+                    ) : (
+                      queueEntries.map((entry: any) => {
+                        const settledPayments = (entry.appointment.payments || []).filter(
+                          (p: any) => p.status === 'PAID' || p.status === 'PARTIALLY_PAID',
+                        );
+                        const totalPaid = settledPayments.reduce(
+                          (sum: number, p: any) => sum + Number(p.amount),
+                          0,
+                        );
+                        const totalPayable = Number(entry.appointment.totalPayable);
+                        const balanceDue = Math.max(0, totalPayable - totalPaid);
+                        const latestMethod = settledPayments[0]?.method || 'CASH';
+                        const refundedPayment = (entry.appointment.payments || []).find(
+                          (p: any) => p.status === 'REFUNDED',
+                        );
+                        const isPaid = totalPaid > 0 && balanceDue <= 0;
+                        const isPartial = totalPaid > 0 && balanceDue > 0;
+                        const isRefunded = Boolean(refundedPayment) && totalPaid === 0;
 
-                    return (
-                      <tr key={entry.id}>
-                        <td className="py-3 pr-3 font-bold text-slate-900">
-                          <div>#{entry.queueNumber}</div>
-                          {entry.manualOrder !== null && entry.status === 'WAITING' && (
-                            <span className="mt-0.5 inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
-                              Priority #{entry.manualOrder}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 pr-3">
-                          <div className="font-medium text-slate-900">{entry.patient.fullName}</div>
-                          <div className="text-xs text-slate-500">
-                            {entry.patient.mobile} · {entry.appointment.bookingSource}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-400">
-                            {entry.appointment.qrToken}
-                          </div>
-                        </td>
-                        <td className="py-3 pr-3">
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                              entry.status === 'WAITING'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : entry.status === 'BOOKED'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : entry.status === 'IN_CONSULTATION' || entry.status === 'CALLED'
-                                    ? 'bg-blue-100 text-blue-800'
-                                    : entry.status === 'CANCELLED' || entry.status === 'NO_SHOW'
-                                      ? 'bg-rose-100 text-rose-800'
-                                      : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {entry.status === 'BOOKED' ? 'BOOKED (Not Arrived)' : entry.status}
-                          </span>
-                        </td>
-                        <td className="py-3 pr-3">
-                          {isPaid ? (
-                            <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-                              PAID ({latestMethod})
-                            </span>
-                          ) : isPartial ? (
-                            <div className="space-y-0.5">
-                              <span className="inline-flex rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
-                                DEPOSIT PAID · LKR {totalPaid.toLocaleString()}
-                              </span>
-                              <div className="text-[11px] font-semibold text-rose-700">
-                                Bal: LKR {balanceDue.toLocaleString()}
+                        return (
+                          <tr key={entry.id} className="hover:bg-[#f8fafc]">
+                            <td className="whitespace-nowrap px-3 py-2.5 font-bold text-[#111827]">
+                              <div className="text-sm">#{entry.queueNumber}</div>
+                              {entry.manualOrder !== null && entry.status === 'WAITING' && (
+                                <span className="mt-0.5 inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                                  Priority #{entry.manualOrder}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="font-semibold text-[#111827]">
+                                {entry.patient.fullName}
                               </div>
-                            </div>
-                          ) : isRefunded ? (
-                            <span className="inline-flex rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                              REFUNDED
-                            </span>
-                          ) : (
-                            <div className="space-y-1">
-                              <span className="inline-flex rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">
-                                UNPAID · LKR {totalPayable.toLocaleString()}
+                              <div className="text-[11px] text-[#64748b]">
+                                {entry.patient.mobile} · {entry.appointment.bookingSource}
+                              </div>
+                              <div className="font-mono text-[10px] text-[#94a3b8]">
+                                {entry.appointment.qrToken}
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                  entry.status === 'WAITING'
+                                    ? 'bg-[#e9f7f3] text-[#1d5c53]'
+                                    : entry.status === 'BOOKED'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : entry.status === 'IN_CONSULTATION' ||
+                                          entry.status === 'CALLED'
+                                        ? 'bg-blue-100 text-blue-800'
+                                        : entry.status === 'CANCELLED' ||
+                                            entry.status === 'NO_SHOW'
+                                          ? 'bg-rose-100 text-rose-800'
+                                          : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {entry.status === 'BOOKED' ? 'BOOKED (Not Arrived)' : entry.status}
                               </span>
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {entry.status === 'BOOKED' && (
-                              <>
-                                <button
-                                  onClick={() => manualCheckIn(entry.id)}
-                                  className="inline-flex items-center gap-1 rounded-md bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-100"
-                                >
-                                  <CheckCircle2 className="h-3.5 w-3.5" /> Arrived
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    queueAction(
-                                      entry.id,
-                                      'no-show',
-                                      `Queue #${entry.queueNumber} marked NO_SHOW.`,
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
-                                  title="Mark No-Show"
-                                >
-                                  <UserX className="h-3.5 w-3.5" /> No-Show
-                                </button>
-                              </>
-                            )}
-                            {entry.status === 'WAITING' && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    reorderQueueEntry(
-                                      entry.id,
-                                      1,
-                                      `Queue #${entry.queueNumber} moved to top priority.`,
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                                  title="Move to top priority"
-                                >
-                                  <ArrowUp className="h-3.5 w-3.5" /> Priority
-                                </button>
-                                {entry.manualOrder !== null && (
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5">
+                              {isPaid ? (
+                                <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                                  PAID ({latestMethod})
+                                </span>
+                              ) : isPartial ? (
+                                <div className="space-y-0.5">
+                                  <span className="inline-flex rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
+                                    DEPOSIT · LKR {totalPaid.toLocaleString()}
+                                  </span>
+                                  <div className="text-[10px] font-semibold text-rose-700">
+                                    Bal: LKR {balanceDue.toLocaleString()}
+                                  </div>
+                                </div>
+                              ) : isRefunded ? (
+                                <span className="inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                  REFUNDED
+                                </span>
+                              ) : (
+                                <span className="inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
+                                  UNPAID · LKR {totalPayable.toLocaleString()}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex flex-wrap items-center gap-1">
+                                {entry.status === 'BOOKED' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => manualCheckIn(entry.id)}
+                                      className="inline-flex items-center gap-1 rounded-md bg-[#e9f7f3] px-2 py-1 text-[11px] font-semibold text-[#1d5c53] hover:bg-[#d6f0e8]"
+                                    >
+                                      <CheckCircle2 className="h-3 w-3" /> Arrived
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        queueAction(
+                                          entry.id,
+                                          'no-show',
+                                          `Queue #${entry.queueNumber} marked NO_SHOW.`,
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-medium text-[#475569] hover:bg-[#f8fafc]"
+                                    >
+                                      <UserX className="h-3 w-3" /> No-Show
+                                    </button>
+                                  </>
+                                )}
+                                {entry.status === 'WAITING' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        reorderQueueEntry(
+                                          entry.id,
+                                          1,
+                                          `Queue #${entry.queueNumber} moved to top priority.`,
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                                      title="Move to top priority"
+                                    >
+                                      <ArrowUp className="h-3 w-3" /> Priority
+                                    </button>
+                                    {entry.manualOrder !== null && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          reorderQueueEntry(
+                                            entry.id,
+                                            null,
+                                            `Queue #${entry.queueNumber} restored to normal order.`,
+                                          )
+                                        }
+                                        className="inline-flex items-center rounded-md border border-[#e2e8f0] bg-white px-1.5 py-1 text-[11px] text-[#475569] hover:bg-[#f8fafc]"
+                                        title="Reset queue order"
+                                      >
+                                        <RotateCcw className="h-3 w-3" />
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                                {entry.status === 'SKIPPED' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        queueAction(
+                                          entry.id,
+                                          'recall',
+                                          `Recalled Queue #${entry.queueNumber}.`,
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                                    >
+                                      <RotateCcw className="h-3 w-3" /> Recall
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        queueAction(
+                                          entry.id,
+                                          'no-show',
+                                          `Queue #${entry.queueNumber} marked NO_SHOW.`,
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-medium text-[#475569] hover:bg-[#f8fafc]"
+                                    >
+                                      <UserX className="h-3 w-3" /> No-Show
+                                    </button>
+                                  </>
+                                )}
+                                {(entry.status === 'BOOKED' || entry.status === 'WAITING') && (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      reorderQueueEntry(
-                                        entry.id,
-                                        null,
-                                        `Queue #${entry.queueNumber} restored to normal order.`,
-                                      )
+                                      cancelAppointment(entry.appointment.id, entry.queueNumber)
                                     }
-                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
-                                    title="Reset queue order"
+                                    className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
                                   >
-                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    <Ban className="h-3 w-3" /> Cancel
                                   </button>
                                 )}
-                              </>
-                            )}
-                            {entry.status === 'SKIPPED' && (
-                              <>
+                                {balanceDue > 0 && !isRefunded && entry.status !== 'CANCELLED' && (
+                                  <button
+                                    type="button"
+                                    disabled={collectingId === entry.appointment.id}
+                                    onClick={() =>
+                                      handleCollectPayment(entry.appointment.id, entry.queueNumber)
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md bg-[#2f7f73] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#25685e] disabled:opacity-50"
+                                  >
+                                    <Banknote className="h-3 w-3" />
+                                    {isPartial ? 'Collect Bal' : 'Collect'}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    queueAction(
-                                      entry.id,
-                                      'recall',
-                                      `Recalled Queue #${entry.queueNumber}.`,
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                                  disabled={printingId === `${entry.appointment.id}:CHANNELING_CHIT`}
+                                  onClick={() => openReceipt(entry.appointment.id, 'CHANNELING_CHIT')}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-medium text-[#334155] hover:bg-[#f8fafc]"
+                                  title="Print 80mm Channeling Chit"
                                 >
-                                  <RotateCcw className="h-3.5 w-3.5" /> Recall
+                                  <Printer className="h-3 w-3" /> Chit
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    queueAction(
-                                      entry.id,
-                                      'no-show',
-                                      `Queue #${entry.queueNumber} marked NO_SHOW.`,
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                                  disabled={printingId === `${entry.appointment.id}:PAYMENT_RECEIPT`}
+                                  onClick={() => openReceipt(entry.appointment.id, 'PAYMENT_RECEIPT')}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-medium text-[#334155] hover:bg-[#f8fafc]"
+                                  title="Print 80mm Payment Receipt"
                                 >
-                                  <UserX className="h-3.5 w-3.5" /> No-Show
+                                  <Receipt className="h-3 w-3" /> Receipt
                                 </button>
-                              </>
-                            )}
-                            {(entry.status === 'BOOKED' || entry.status === 'WAITING') && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  cancelAppointment(entry.appointment.id, entry.queueNumber)
-                                }
-                                className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                                title="Cancel Appointment"
-                              >
-                                <Ban className="h-3.5 w-3.5" /> Cancel
-                              </button>
-                            )}
-                            {balanceDue > 0 && !isRefunded && entry.status !== 'CANCELLED' && (
-                              <button
-                                type="button"
-                                disabled={collectingId === entry.appointment.id}
-                                onClick={() =>
-                                  handleCollectPayment(entry.appointment.id, entry.queueNumber)
-                                }
-                                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                              >
-                                <Banknote className="h-3.5 w-3.5" />{' '}
-                                {isPartial ? 'Collect Bal' : 'Collect'}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={printingId === `${entry.appointment.id}:CHANNELING_CHIT`}
-                              onClick={() => openReceipt(entry.appointment.id, 'CHANNELING_CHIT')}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                              title="Print 80mm Channeling Chit with QR"
-                            >
-                              <Printer className="h-3.5 w-3.5" /> Chit
-                            </button>
-                            <button
-                              type="button"
-                              disabled={printingId === `${entry.appointment.id}:PAYMENT_RECEIPT`}
-                              onClick={() => openReceipt(entry.appointment.id, 'PAYMENT_RECEIPT')}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                              title="Print 80mm Payment Receipt"
-                            >
-                              <Receipt className="h-3.5 w-3.5" /> Receipt
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </main>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
 
-      <ThermalReceiptModal
-        receipt={activeReceipt}
-        onClose={() => setActiveReceipt(null)}
-      />
+            {/* RIGHT (260px): Live Low Stock Alerts Sidebar */}
+            {showStockSidebar && (
+              <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-[#e2e8f0] bg-white p-3.5 lg:w-[260px]">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-[#111827]">Low Stock</h2>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      (stockAlerts.lowStockCount || 0) + (stockAlerts.outOfStockCount || 0) > 0
+                        ? 'bg-[#fdecc8] text-[#7c4a03]'
+                        : 'bg-[#e9f7f3] text-[#1d5c53]'
+                    }`}
+                  >
+                    {stockAlerts.lowStockItems?.length ?? 0}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#64748b]">
+                  {stockAlerts.totalItems} items tracked ·{' '}
+                  {stockAlerts.receptionStockUpdateEnabled ? 'update enabled' : 'read-only'}
+                </p>
+
+                {stockAlerts.receptionStockUpdateEnabled && (
+                  <Link
+                    href="/admin"
+                    className="mt-2 inline-flex items-center justify-center rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-1.5 text-xs font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
+                  >
+                    Update Stock →
+                  </Link>
+                )}
+
+                {stockAlerts.expiringSoonCount > 0 && (
+                  <div className="mt-2 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[11px] font-semibold text-orange-800">
+                    {stockAlerts.expiringSoonCount} batch(es) expiring soon
+                  </div>
+                )}
+
+                <div className="mt-2.5 flex-1 space-y-2 overflow-y-auto">
+                  {stockAlerts.lowStockItems?.length > 0 ? (
+                    stockAlerts.lowStockItems.map((item: any) => (
+                      <div
+                        key={item.id}
+                        className={`rounded-lg border px-2.5 py-2 text-xs ${
+                          item.isOutOfStock
+                            ? 'border-[#f3b4b4] bg-[#fef1f1] text-rose-900'
+                            : 'border-[#f0d58a] bg-[#fff8e6] text-[#7c4a03]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-semibold leading-snug">
+                            {item.name} {item.strength || ''}
+                          </span>
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        </div>
+                        <div className="mt-1 text-[11px] font-medium">
+                          {item.isOutOfStock
+                            ? 'Out of stock (0 left)'
+                            : `${item.usableQty} ${item.baseUnit}s left`}
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="rounded-lg border border-[#bfe3da] bg-[#eefaf7] px-3 py-3 text-xs font-medium text-[#1d5c53]">
+                      All stocked. No low items.
+                    </div>
+                  )}
+                </div>
+              </aside>
+            )}
+          </div>
+        </main>
+      ) : (
+        /* ================================================================= */
+        /* VIEW 2: TODAY'S DOCTORS (FULL-SCREEN SETUP PANEL)                 */
+        /* ================================================================= */
+        <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+          {/* Header Toolbar */}
+          <section className="rounded-xl border border-[#e2e8f0] bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#111827]">Who is in today?</h2>
+                <p className="text-xs text-[#64748b]">
+                  Tap each doctor&apos;s session times. {activeDoctorCount} of {doctors.length}{' '}
+                  doctors, {sessions.length} sessions selected.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94a3b8]" />
+                  <input
+                    value={doctorSearch}
+                    onChange={(e) => setDoctorSearch(e.target.value)}
+                    placeholder="Search name or specialty"
+                    className="w-48 rounded-lg border border-[#cbd5e1] py-1.5 pl-8 pr-2.5 text-xs focus:border-[#2f7f73] focus:outline-none"
+                  />
+                </div>
+
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-2.5 py-1 text-[#475569]">
+                  <span>Max</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={maxPatients}
+                    onChange={(e) => setMaxPatients(e.target.value)}
+                    className="w-12 rounded border border-[#cbd5e1] bg-white px-1.5 py-0.5 text-center font-semibold text-[#111827]"
+                  />
+                </label>
+
+                <select
+                  value={sessionPaymentPolicy}
+                  onChange={(e) => setSessionPaymentPolicy(e.target.value as any)}
+                  className="rounded-lg border border-[#cbd5e1] bg-white px-2.5 py-1.5 font-medium text-[#111827]"
+                  title="Online Payment Policy"
+                >
+                  <option value="PAY_AT_RECEPTION">Pay at Reception</option>
+                  <option value="DEPOSIT">Online Deposit</option>
+                  <option value="FULL_PAYMENT">Online Full Payment</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftDefaultTimes(defaultTimes);
+                    setDefaultTimesError('');
+                    setShowDefaultTimesEditor((v) => !v);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-semibold transition ${
+                    showDefaultTimesEditor
+                      ? 'border-[#2f7f73] bg-[#e9f7f3] text-[#1d5c53]'
+                      : 'border-[#cbd5e1] bg-white text-[#334155] hover:bg-[#f8fafc]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Default times
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveView('desk')}
+                  className="rounded-lg bg-[#2f7f73] px-3.5 py-1.5 font-bold text-white hover:bg-[#25685e]"
+                >
+                  Done, open desk
+                </button>
+              </div>
+            </div>
+
+            {/* Expandable Default Times Editor */}
+            {showDefaultTimesEditor && (
+              <div className="mt-3 rounded-xl border border-[#bfe3da] bg-[#eefaf7] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    {SLOT_META.map((slot) => (
+                      <div key={slot.key} className="flex items-center gap-1.5">
+                        <span className="font-bold text-[#1d5c53]">{slot.shortLabel}</span>
+                        <input
+                          type="time"
+                          value={draftDefaultTimes[slot.key].start}
+                          onChange={(e) =>
+                            setDraftDefaultTimes((prev) => ({
+                              ...prev,
+                              [slot.key]: { ...prev[slot.key], start: e.target.value },
+                            }))
+                          }
+                          className="rounded border border-[#9fd3c9] bg-white px-2 py-1 text-xs"
+                        />
+                        <span className="text-[#475569]">–</span>
+                        <input
+                          type="time"
+                          value={draftDefaultTimes[slot.key].end}
+                          onChange={(e) =>
+                            setDraftDefaultTimes((prev) => ({
+                              ...prev,
+                              [slot.key]: { ...prev[slot.key], end: e.target.value },
+                            }))
+                          }
+                          className="rounded border border-[#9fd3c9] bg-white px-2 py-1 text-xs"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={saveDefaultTimes}
+                      className="rounded-lg bg-[#2f7f73] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#25685e]"
+                    >
+                      Save defaults
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowDefaultTimesEditor(false)}
+                      className="rounded-lg border border-[#cbd5e1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+                {defaultTimesError && (
+                  <p className="mt-2 text-xs font-semibold text-rose-700">{defaultTimesError}</p>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Doctor Card Grid */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {filteredDoctors.map((doc) => {
+              const docSessions = sessions.filter((s) => s.doctorId === doc.id);
+              const isInToday = docSessions.some((s) => s.status !== 'CLOSED');
+              const specialtyText =
+                doc.specialties?.map((sp: any) => sp.specialty?.name).join(', ') || 'General';
+              const customTime = getCustomTime(doc.id);
+              const customSessions = docSessions.filter(
+                (s) => !SLOT_META.some((m) => m.apiLabel === s.label),
+              );
+
+              return (
+                <div
+                  key={doc.id}
+                  className={`flex flex-col justify-between gap-3 rounded-xl p-3.5 transition ${
+                    isInToday
+                      ? 'border-2 border-[#2f7f73] bg-[#f3fbf9]'
+                      : 'border border-[#e2e8f0] bg-white'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#111827]">{doc.fullName}</h3>
+                        <p className="text-xs text-[#64748b]">
+                          {specialtyText} ·{' '}
+                          <span className={isInToday ? 'font-semibold text-[#1d5c53]' : ''}>
+                            {docSessions.length > 0
+                              ? `${docSessions.length} session(s) today`
+                              : 'Not in today'}
+                          </span>
+                        </p>
+                      </div>
+                      {isInToday && (
+                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#2f7f73] text-white">
+                          <Check className="h-3 w-3" />
+                        </span>
+                      )}
+                    </div>
+
+                    {/* 1-Tap Morning / Noon / Evening Slot Buttons */}
+                    <div className="mt-3 grid grid-cols-3 gap-1.5">
+                      {SLOT_META.map((slot) => {
+                        const existing = docSessions.find((s) => s.label === slot.apiLabel);
+                        const active = Boolean(existing && existing.status !== 'CLOSED');
+                        const isPaused = existing?.status === 'PAUSED';
+                        const isBusy = busySlotKey === `${doc.id}:${slot.key}`;
+                        const slotRange = existing
+                          ? formatSessionTimeRange(existing)
+                          : `${formatShortTime(defaultTimes[slot.key].start)}–${formatShortTime(defaultTimes[slot.key].end)}`;
+
+                        return (
+                          <button
+                            key={slot.key}
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => toggleDoctorSlot(doc, slot.key)}
+                            className={`flex flex-col items-center rounded-lg border px-1.5 py-2 text-center transition disabled:opacity-50 ${
+                              active
+                                ? isPaused
+                                  ? 'border-amber-400 bg-amber-50 text-amber-900'
+                                  : 'border-[#2f7f73] bg-[#2f7f73] text-white'
+                                : 'border-[#e2e8f0] bg-[#f8fafc] text-[#334155] hover:border-[#9fd3c9] hover:bg-[#eefaf7]'
+                            }`}
+                          >
+                            <span className="text-[11px] font-bold">
+                              {slot.shortLabel}
+                              {isPaused ? ' (Paused)' : ''}
+                            </span>
+                            <span
+                              className={`mt-0.5 text-[10px] ${
+                                active && !isPaused ? 'text-white/90' : 'text-[#64748b]'
+                              }`}
+                            >
+                              {slotRange}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Active Custom Sessions (if any) */}
+                    {customSessions.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {customSessions.map((cs) => (
+                          <button
+                            key={cs.id}
+                            type="button"
+                            disabled={busySlotKey === cs.id}
+                            onClick={() => removeOrPauseSession(cs)}
+                            title={
+                              (cs.bookedCount || 0) === 0
+                                ? 'Click to remove custom session'
+                                : 'Click to pause/resume custom session'
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-[#9fd3c9] bg-[#e9f7f3] px-2 py-0.5 text-[11px] font-semibold text-[#1d5c53] hover:bg-[#d8f1ea]"
+                          >
+                            <span>
+                              {formatSessionTimeRange(cs)}
+                              {cs.status === 'PAUSED' ? ' (Paused)' : ''}
+                            </span>
+                            <X className="h-3 w-3" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Inline Custom Time Row */}
+                  <div className="border-t border-[#e2e8f0]/80 pt-2.5">
+                    <div className="flex items-center gap-1 text-[11px]">
+                      <span className="shrink-0 font-semibold text-[#64748b]">Custom</span>
+                      <input
+                        type="time"
+                        value={customTime.start}
+                        onChange={(e) => setCustomTime(doc.id, 'start', e.target.value)}
+                        className="min-w-0 flex-1 rounded border border-[#cbd5e1] bg-white px-1 py-0.5 text-[11px]"
+                      />
+                      <span className="text-[#94a3b8]">to</span>
+                      <input
+                        type="time"
+                        value={customTime.end}
+                        onChange={(e) => setCustomTime(doc.id, 'end', e.target.value)}
+                        className="min-w-0 flex-1 rounded border border-[#cbd5e1] bg-white px-1 py-0.5 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        disabled={busySlotKey === `${doc.id}:custom`}
+                        onClick={() => addCustomSession(doc)}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-[#111827] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#1f2937] disabled:opacity-50"
+                      >
+                        <Plus className="h-3 w-3" /> Add
+                      </button>
+                    </div>
+                    {customTimeErrors[doc.id] && (
+                      <p className="mt-1 text-[11px] font-semibold text-rose-700">
+                        {customTimeErrors[doc.id]}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {filteredDoctors.length === 0 && (
+              <div className="col-span-full rounded-xl border border-[#e2e8f0] bg-white p-8 text-center text-sm text-[#64748b]">
+                {doctors.length === 0
+                  ? 'No doctors registered yet. Add doctors in the Admin Portal.'
+                  : 'No doctors match your search.'}
+              </div>
+            )}
+          </div>
+        </main>
+      )}
+
+      {/* ===== MODALS ===== */}
+      <ThermalReceiptModal receipt={activeReceipt} onClose={() => setActiveReceipt(null)} />
       <PatientDirectoryModal
         open={showDirectory}
         onClose={() => setShowDirectory(false)}
@@ -1351,6 +1937,7 @@ function ReceptionPortalContent() {
           setSelectedPatient(patient);
           setPatientName(patient.fullName);
           setPatientMobile(patient.mobile);
+          setActiveView('desk');
           setMessage(`Selected returning patient ${patient.fullName} (${patient.patientCode}).`);
         }}
       />
