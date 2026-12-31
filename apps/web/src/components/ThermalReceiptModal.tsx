@@ -85,8 +85,9 @@ function getCopyBannerLabel(copyInfo?: ReceiptCopyInfo): string {
 function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): string {
   const bytes: number[] = [];
   const pushText = (text: string) => {
-    for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i);
+    const clean = text.replace(/[\u2013\u2014]/g, '-');
+    for (let i = 0; i < clean.length; i++) {
+      const code = clean.charCodeAt(i);
       bytes.push(code < 128 ? code : 63);
     }
   };
@@ -95,11 +96,36 @@ function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo):
   };
   const align = (mode: 0 | 1 | 2) => bytes.push(0x1b, 0x61, mode);
   const bold = (on: boolean) => bytes.push(0x1b, 0x45, on ? 1 : 0);
+  const textSize = (size: 0x00 | 0x11) => bytes.push(0x1d, 0x21, size); // 0x11 = 2x width & height
+  const pushQrCode = (data: string, moduleSize: number) => {
+    const dataBytes: number[] = [];
+    for (let i = 0; i < data.length; i++) {
+      const code = data.charCodeAt(i);
+      if (code < 128) dataBytes.push(code);
+    }
+    if (dataBytes.length === 0) return;
+    // Standard ESC/POS QR Code (GS ( k) — supported by Xprinter, Epson, Rongta, Bixolon
+    bytes.push(0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00); // Model 2
+    bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, moduleSize); // Module size (5 or 6)
+    bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31); // Error correction M (49)
+    const storeLen = dataBytes.length + 3;
+    const pL = storeLen & 0xff;
+    const pH = (storeLen >> 8) & 0xff;
+    bytes.push(0x1d, 0x28, 0x6b, pL, pH, 0x31, 0x50, 0x30, ...dataBytes); // Store data
+    bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30); // Print QR
+  };
 
   const isChit = receipt.type === 'CHANNELING_CHIT';
-  const width = receipt.printer?.paperWidthMm === 58 ? 32 : 42;
+  const is58mm = receipt.printer?.paperWidthMm === 58;
+  const width = is58mm ? 32 : 42;
   const sep = '-'.repeat(width);
   const copyLabel = getCopyBannerLabel(copyInfo);
+  const etaFormatted = receipt.estimatedTime
+    ? new Date(receipt.estimatedTime).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : 'TBA';
 
   bytes.push(0x1b, 0x40); // ESC @ init
   align(1);
@@ -125,10 +151,13 @@ function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo):
   if (isChit) {
     align(1);
     line(sep);
+    line('QUEUE NUMBER');
     bold(true);
-    line(`QUEUE #${receipt.queueNumber ?? '-'}`);
+    textSize(0x11);
+    line(`#${receipt.queueNumber ?? '-'}`);
+    textSize(0x00);
     bold(false);
-    line(`QR Token: ${receipt.qrToken}`);
+    line(`Approx. ETA: ${etaFormatted}`);
     align(0);
   }
   line(sep);
@@ -145,6 +174,20 @@ function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo):
     line(`Balance Due  : ${receipt.currency} ${(receipt.balanceDue ?? 0).toLocaleString()}`);
   }
   line(`Status       : ${receipt.paymentStatus} (${receipt.paymentMethod})`);
+
+  if (isChit && receipt.qrToken) {
+    line(sep);
+    align(1);
+    bold(true);
+    line('SCAN AT RECEPTION ON ARRIVAL');
+    bold(false);
+    pushQrCode(receipt.qrToken, is58mm ? 5 : 6);
+    line('');
+    bold(true);
+    line(receipt.qrToken);
+    bold(false);
+  }
+
   line(sep);
   align(1);
   if (receipt.receiptFooter) line(receipt.receiptFooter);
