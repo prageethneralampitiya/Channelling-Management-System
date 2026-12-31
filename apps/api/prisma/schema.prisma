@@ -766,6 +766,7 @@ model TenantFeatureEntitlement {
   receiptPrintCopies          Int      @default(1)
   printCopyMode               String   @default("AUTO_CUT") // AUTO_CUT | AUTO_DELAY | WAIT_CONFIRM
   printCopyDelaySeconds       Int      @default(4)
+  printTemplateConfig         Json?
   updatedById                 String?
   updatedAt                   DateTime @updatedAt
   createdAt                   DateTime @default(now())

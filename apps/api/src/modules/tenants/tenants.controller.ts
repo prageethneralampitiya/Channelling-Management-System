@@ -14,6 +14,7 @@ import {
   IsEmail,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   Max,
@@ -94,6 +95,10 @@ class CreateTenantDto {
   @Min(1)
   @Max(30)
   printCopyDelaySeconds?: number;
+
+  @IsOptional()
+  @IsObject()
+  printTemplateConfig?: Record<string, any>;
 }
 
 class UpdateTenantDto {
@@ -150,6 +155,10 @@ class UpdateTenantDto {
   @Min(1)
   @Max(30)
   printCopyDelaySeconds?: number;
+
+  @IsOptional()
+  @IsObject()
+  printTemplateConfig?: Record<string, any>;
 }
 
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -168,6 +177,7 @@ export class TenantsController {
             receiptPrintCopies: true,
             printCopyMode: true,
             printCopyDelaySeconds: true,
+            printTemplateConfig: true,
           },
         },
         _count: {
@@ -272,6 +282,9 @@ export class TenantsController {
           receiptPrintCopies: dto.receiptPrintCopies ?? 1,
           printCopyMode: dto.printCopyMode ?? 'AUTO_CUT',
           printCopyDelaySeconds: dto.printCopyDelaySeconds ?? 4,
+          ...(dto.printTemplateConfig !== undefined
+            ? { printTemplateConfig: dto.printTemplateConfig }
+            : {}),
           updatedById: user.userId,
         },
       });
@@ -321,7 +334,8 @@ export class TenantsController {
         dto.chitPrintCopies !== undefined ||
         dto.receiptPrintCopies !== undefined ||
         dto.printCopyMode !== undefined ||
-        dto.printCopyDelaySeconds !== undefined
+        dto.printCopyDelaySeconds !== undefined ||
+        dto.printTemplateConfig !== undefined
       ) {
         await tx.tenantFeatureEntitlement.upsert({
           where: { tenantId: id },
@@ -331,6 +345,9 @@ export class TenantsController {
             receiptPrintCopies: dto.receiptPrintCopies ?? 1,
             printCopyMode: dto.printCopyMode ?? 'AUTO_CUT',
             printCopyDelaySeconds: dto.printCopyDelaySeconds ?? 4,
+            ...(dto.printTemplateConfig !== undefined
+              ? { printTemplateConfig: dto.printTemplateConfig }
+              : {}),
             updatedById: user.userId,
           },
           update: {
@@ -341,6 +358,9 @@ export class TenantsController {
             ...(dto.printCopyMode !== undefined ? { printCopyMode: dto.printCopyMode } : {}),
             ...(dto.printCopyDelaySeconds !== undefined
               ? { printCopyDelaySeconds: dto.printCopyDelaySeconds }
+              : {}),
+            ...(dto.printTemplateConfig !== undefined
+              ? { printTemplateConfig: dto.printTemplateConfig }
               : {}),
             updatedById: user.userId,
           },

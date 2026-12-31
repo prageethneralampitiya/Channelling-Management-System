@@ -1,0 +1,120 @@
+export interface PrintCopyFieldFlags {
+  showBranchAddress: boolean;
+  showPhone: boolean;
+  showSessionLabel: boolean;
+  showPatientId: boolean;
+  showPatientMobile: boolean;
+  showQueueBox: boolean;
+  showEta: boolean;
+  showFeeBreakdown: boolean;
+  showPaymentMethod: boolean;
+  showQrOnChit: boolean;
+  showQrOnReceipt: boolean;
+  showFooter: boolean;
+  showPrintedTime: boolean;
+}
+
+export interface PrintTemplateConfig {
+  headerTitle: string;
+  headerSubtitle: string;
+  footerText: string;
+  customerCopyTitle: string;
+  officeCopyTitle: string;
+  customerLayout: 'STANDARD' | 'COMPACT';
+  officeLayout: 'COMPACT' | 'STANDARD';
+  customerFields: PrintCopyFieldFlags;
+  officeFields: PrintCopyFieldFlags;
+}
+
+export const DEFAULT_CUSTOMER_FIELDS: PrintCopyFieldFlags = {
+  showBranchAddress: true,
+  showPhone: true,
+  showSessionLabel: true,
+  showPatientId: true,
+  showPatientMobile: true,
+  showQueueBox: true,
+  showEta: true,
+  showFeeBreakdown: true,
+  showPaymentMethod: true,
+  showQrOnChit: true,
+  showQrOnReceipt: false,
+  showFooter: true,
+  showPrintedTime: true,
+};
+
+export const DEFAULT_OFFICE_FIELDS: PrintCopyFieldFlags = {
+  showBranchAddress: false,
+  showPhone: false,
+  showSessionLabel: true,
+  showPatientId: true,
+  showPatientMobile: true,
+  showQueueBox: true,
+  showEta: true,
+  showFeeBreakdown: false,
+  showPaymentMethod: true,
+  showQrOnChit: false,
+  showQrOnReceipt: false,
+  showFooter: false,
+  showPrintedTime: true,
+};
+
+export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
+  headerTitle: '',
+  headerSubtitle: '',
+  footerText: '',
+  customerCopyTitle: 'CUSTOMER COPY',
+  officeCopyTitle: "DOCTOR'S COPY",
+  customerLayout: 'STANDARD',
+  officeLayout: 'COMPACT',
+  customerFields: { ...DEFAULT_CUSTOMER_FIELDS },
+  officeFields: { ...DEFAULT_OFFICE_FIELDS },
+};
+
+export const PRINT_FIELD_OPTIONS: { key: keyof PrintCopyFieldFlags; label: string }[] = [
+  { key: 'showBranchAddress', label: 'Branch Address' },
+  { key: 'showPhone', label: 'Clinic Phone' },
+  { key: 'showSessionLabel', label: 'Session Name (Morning/Evening)' },
+  { key: 'showPatientId', label: 'Patient ID (PAT-...)' },
+  { key: 'showPatientMobile', label: 'Patient Mobile' },
+  { key: 'showQueueBox', label: 'Queue Number (#)' },
+  { key: 'showEta', label: 'Approx. ETA Time' },
+  { key: 'showFeeBreakdown', label: 'Fee Breakdown (Dr + Clinic)' },
+  { key: 'showPaymentMethod', label: 'Payment Method' },
+  { key: 'showQrOnChit', label: 'QR Code on Chit' },
+  { key: 'showQrOnReceipt', label: 'QR Code on Receipt' },
+  { key: 'showFooter', label: 'Footer Message' },
+  { key: 'showPrintedTime', label: 'Printed Date & Time' },
+];
+
+export function mergePrintTemplate(raw?: Partial<PrintTemplateConfig> | null): PrintTemplateConfig {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...DEFAULT_PRINT_TEMPLATE,
+      customerFields: { ...DEFAULT_CUSTOMER_FIELDS },
+      officeFields: { ...DEFAULT_OFFICE_FIELDS },
+    };
+  }
+  return {
+    headerTitle: typeof raw.headerTitle === 'string' ? raw.headerTitle : '',
+    headerSubtitle: typeof raw.headerSubtitle === 'string' ? raw.headerSubtitle : '',
+    footerText: typeof raw.footerText === 'string' ? raw.footerText : '',
+    customerCopyTitle:
+      typeof raw.customerCopyTitle === 'string' && raw.customerCopyTitle.trim()
+        ? raw.customerCopyTitle.trim()
+        : DEFAULT_PRINT_TEMPLATE.customerCopyTitle,
+    officeCopyTitle:
+      typeof raw.officeCopyTitle === 'string' && raw.officeCopyTitle.trim()
+        ? raw.officeCopyTitle.trim()
+        : DEFAULT_PRINT_TEMPLATE.officeCopyTitle,
+    customerLayout: raw.customerLayout === 'COMPACT' ? 'COMPACT' : 'STANDARD',
+    officeLayout: raw.officeLayout === 'STANDARD' ? 'STANDARD' : 'COMPACT',
+    customerFields: {
+      ...DEFAULT_CUSTOMER_FIELDS,
+      ...(raw.customerFields && typeof raw.customerFields === 'object' ? raw.customerFields : {}),
+    },
+    officeFields: {
+      ...DEFAULT_OFFICE_FIELDS,
+      ...(raw.officeFields && typeof raw.officeFields === 'object' ? raw.officeFields : {}),
+    },
+  };
+}

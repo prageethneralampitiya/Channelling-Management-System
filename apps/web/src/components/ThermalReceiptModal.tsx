@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Printer, Usb, X } from 'lucide-react';
+import { PrintTemplateConfig, mergePrintTemplate } from '@/lib/printTemplate';
 
 export interface ReceiptPrinterConfig {
   name: string;
@@ -15,6 +16,7 @@ export interface ReceiptPrintConfig {
   copies: number;
   copyMode: 'AUTO_CUT' | 'AUTO_DELAY' | 'WAIT_CONFIRM';
   delaySeconds: number;
+  templateConfig?: Partial<PrintTemplateConfig> | null;
 }
 
 export interface ReceiptCopyInfo {
@@ -71,19 +73,22 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function getCopyBannerLabel(copyInfo?: ReceiptCopyInfo): string {
+function getCopyBannerLabel(
+  tpl: PrintTemplateConfig,
+  copyInfo?: ReceiptCopyInfo,
+): string {
   if (!copyInfo || copyInfo.totalCopies <= 1) return '';
   if (copyInfo.copyIndex === 1) {
     return copyInfo.totalCopies === 2
-      ? 'CUSTOMER COPY'
-      : `CUSTOMER COPY (1/${copyInfo.totalCopies})`;
+      ? tpl.customerCopyTitle
+      : `${tpl.customerCopyTitle} (1/${copyInfo.totalCopies})`;
   }
   if (copyInfo.copyIndex === 2) {
     return copyInfo.totalCopies === 2
-      ? "DOCTOR'S COPY"
-      : `DOCTOR'S COPY (2/${copyInfo.totalCopies})`;
+      ? tpl.officeCopyTitle
+      : `${tpl.officeCopyTitle} (2/${copyInfo.totalCopies})`;
   }
-  return `OFFICE COPY (${copyInfo.copyIndex}/${copyInfo.totalCopies})`;
+  return `${tpl.officeCopyTitle} (${copyInfo.copyIndex}/${copyInfo.totalCopies})`;
 }
 
 function encodeBytesBase64(bytes: number[]): string {
@@ -95,9 +100,10 @@ function encodeBytesBase64(bytes: number[]): string {
 }
 
 /**
- * Compact paper-saving ESC/POS mini-invoice builder (with auto-cut GS V 66 0).
- * Keeps all essential info (Clinic, Copy type, Invoice No, Time, Doctor, Patient,
- * Patient No, Queue No, Fees/Status, and compact QR on Chits) in minimal roll length.
+ * ESC/POS builder supporting per-clinic Super Admin customization:
+ * - Copy 1 (Customer Copy) defaults to STANDARD (full, comfortable, readable)
+ * - Copy 2+ (Doctor's / Office Copy) defaults to COMPACT (mini roll-saver)
+ * - Every field can be toggled ON/OFF by Super Admin per clinic.
  */
 function buildEscPosBytes(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): number[] {
   const bytes: number[] = [];
@@ -121,10 +127,9 @@ function buildEscPosBytes(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): 
       if (code < 128) dataBytes.push(code);
     }
     if (dataBytes.length === 0) return;
-    // Standard ESC/POS QR Code (GS ( k) — supported by Xprinter, Epson, Rongta, Bixolon
     bytes.push(0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00); // Model 2
-    bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, moduleSize); // Compact module size (4)
-    bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31); // Error correction M (49)
+    bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, moduleSize); // Module size
+    bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31); // Error correction M
     const storeLen = dataBytes.length + 3;
     const pL = storeLen & 0xff;
     const pH = (storeLen >> 8) & 0xff;
@@ -132,83 +137,175 @@ function buildEscPosBytes(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): 
     bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30); // Print QR
   };
 
+  const tpl = mergePrintTemplate(receipt.printConfig?.templateConfig);
   const isChit = receipt.type === 'CHANNELING_CHIT';
+  const isOfficeCopy = (copyInfo?.copyIndex ?? 1) >= 2;
+  const isCompact = (isOfficeCopy ? tpl.officeLayout : tpl.customerLayout) === 'COMPACT';
+  const fields = isOfficeCopy ? tpl.officeFields : tpl.customerFields;
   const is58mm = receipt.printer?.paperWidthMm === 58;
   const width = is58mm ? 32 : 42;
   const sep = '-'.repeat(width);
-  const copyLabel = getCopyBannerLabel(copyInfo);
+  const copyLabel = getCopyBannerLabel(tpl, copyInfo);
+  const headerTitle = tpl.headerTitle.trim() || receipt.clinicName;
+  const footerText = tpl.footerText.trim() || receipt.receiptFooter || '';
   const etaFormatted = receipt.estimatedTime
     ? new Date(receipt.estimatedTime).toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit',
       })
     : 'TBA';
-  const printedTime = new Date(receipt.printedAt).toLocaleString([], {
+  const dateFormatted = new Date(receipt.sessionDate).toLocaleDateString();
+  const printedTimeShort = new Date(receipt.printedAt).toLocaleString([], {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
   });
+  const printedTimeFull = new Date(receipt.printedAt).toLocaleString();
+  const shouldShowQr = Boolean(
+    receipt.qrToken && (isChit ? fields.showQrOnChit : fields.showQrOnReceipt),
+  );
 
   bytes.push(0x1b, 0x40); // ESC @ init
   align(1);
   bold(true);
-  line(receipt.clinicName);
+  line(headerTitle);
   bold(false);
-  if (receipt.clinicPhone) line(`${receipt.branchName} | ${receipt.clinicPhone}`);
-  else line(receipt.branchName);
+  if (tpl.headerSubtitle.trim()) line(tpl.headerSubtitle.trim());
+  if (!isCompact) {
+    line(receipt.branchName);
+    if (fields.showBranchAddress && receipt.clinicAddress) line(receipt.clinicAddress);
+    if (fields.showPhone && receipt.clinicPhone) line(`Tel: ${receipt.clinicPhone}`);
+    line(sep);
+  } else if (fields.showPhone && receipt.clinicPhone) {
+    line(`${receipt.branchName} | ${receipt.clinicPhone}`);
+  }
 
   bold(true);
-  line(copyLabel ? `${isChit ? 'CHIT' : 'RECEIPT'} - ${copyLabel}` : isChit ? 'CHANNELING CHIT' : 'PAYMENT RECEIPT');
-  if (receipt.isDuplicate && !copyLabel) line(`DUPLICATE #${receipt.printCount}`);
-  bold(false);
-  line(sep);
-
-  align(0);
-  line(`Inv : ${receipt.receiptNumber}  ${printedTime}`);
-  line(`Dr  : ${receipt.doctorName}`);
-  line(`Pt  : ${receipt.patientName}`);
-  line(`ID  : ${receipt.patientCode} | ${receipt.patientMobile}`);
-
-  // Always show Queue # prominently (needed on both Customer Copy & Doctor's Copy!)
-  align(1);
-  bold(true);
-  textSize(0x11);
-  line(`QUEUE #${receipt.queueNumber ?? '-'}`);
-  textSize(0x00);
-  bold(false);
-  line(`ETA: ${etaFormatted} (${receipt.sessionLabel})`);
-  align(0);
-  line(sep);
-
-  // Compact single-line fee summary to save thermal roll
   line(
-    `Dr:${receipt.doctorFee.toLocaleString()} + Cln:${receipt.clinicServiceFee.toLocaleString()}${
-      receipt.discountAmount > 0 ? ` -Disc:${receipt.discountAmount.toLocaleString()}` : ''
-    }`,
+    copyLabel
+      ? `${isChit ? 'CHANNELING CHIT' : 'PAYMENT RECEIPT'} - ${copyLabel}`
+      : isChit
+        ? 'PATIENT CHANNELING CHIT'
+        : 'PAYMENT RECEIPT',
   );
+  if (receipt.isDuplicate && !copyLabel) line(`*** DUPLICATE COPY #${receipt.printCount} ***`);
+  bold(false);
+  line(sep);
+
+  align(0);
+  if (isCompact) {
+    line(`Inv : ${receipt.receiptNumber}${fields.showPrintedTime ? `  ${printedTimeShort}` : ''}`);
+    line(`Dr  : ${receipt.doctorName}`);
+    line(`Pt  : ${receipt.patientName}`);
+    if (fields.showPatientId || fields.showPatientMobile) {
+      const parts = [
+        fields.showPatientId ? receipt.patientCode : '',
+        fields.showPatientMobile ? receipt.patientMobile : '',
+      ].filter(Boolean);
+      line(`ID  : ${parts.join(' | ')}`);
+    }
+  } else {
+    line(`Invoice : ${receipt.receiptNumber}`);
+    line(`Chit Ref: ${receipt.channelChitNumber}`);
+    line(`Date    : ${dateFormatted}`);
+    line(`Doctor  : ${receipt.doctorName}`);
+    if (fields.showSessionLabel) line(`Session : ${receipt.sessionLabel}`);
+    line(sep);
+    line(`Patient : ${receipt.patientName}`);
+    if (fields.showPatientId) line(`Pt ID   : ${receipt.patientCode}`);
+    if (fields.showPatientMobile) line(`Mobile  : ${receipt.patientMobile}`);
+  }
+
+  if (fields.showQueueBox) {
+    align(1);
+    line(sep);
+    if (!isCompact) line('QUEUE NUMBER');
+    bold(true);
+    textSize(0x11);
+    line(`QUEUE #${receipt.queueNumber ?? '-'}`);
+    textSize(0x00);
+    bold(false);
+    if (fields.showEta) {
+      line(
+        fields.showSessionLabel && isCompact
+          ? `ETA: ${etaFormatted} (${receipt.sessionLabel})`
+          : `Approx. ETA: ${etaFormatted}`,
+      );
+    }
+    align(0);
+  }
+
+  line(sep);
+  if (fields.showFeeBreakdown) {
+    if (isCompact) {
+      line(
+        `Dr:${receipt.doctorFee.toLocaleString()} + Cln:${receipt.clinicServiceFee.toLocaleString()}${
+          receipt.discountAmount > 0 ? ` -Disc:${receipt.discountAmount.toLocaleString()}` : ''
+        }`,
+      );
+    } else {
+      line(`Doctor Fee   : ${receipt.currency} ${receipt.doctorFee.toLocaleString()}`);
+      line(`Clinic Charge: ${receipt.currency} ${receipt.clinicServiceFee.toLocaleString()}`);
+      if (receipt.discountAmount > 0) {
+        line(`Discount     : -${receipt.currency} ${receipt.discountAmount.toLocaleString()}`);
+      }
+      line(sep);
+    }
+  }
   bold(true);
   line(
-    `TOTAL: ${receipt.currency} ${receipt.totalPayable.toLocaleString()}  [${receipt.paymentStatus}]`,
+    isCompact
+      ? `TOTAL: ${receipt.currency} ${receipt.totalPayable.toLocaleString()} [${receipt.paymentStatus}]`
+      : `TOTAL PAYABLE: ${receipt.currency} ${receipt.totalPayable.toLocaleString()}`,
   );
   bold(false);
   if ((receipt.balanceDue ?? 0) > 0) {
+    if (isCompact) {
+      line(
+        `Paid:${(receipt.paidAmount ?? 0).toLocaleString()} | Due:${receipt.currency} ${(receipt.balanceDue ?? 0).toLocaleString()}`,
+      );
+    } else {
+      line(`Paid         : ${receipt.currency} ${(receipt.paidAmount ?? 0).toLocaleString()}`);
+      bold(true);
+      line(`Balance Due  : ${receipt.currency} ${(receipt.balanceDue ?? 0).toLocaleString()}`);
+      bold(false);
+    }
+  }
+  if (fields.showPaymentMethod) {
     line(
-      `Paid:${(receipt.paidAmount ?? 0).toLocaleString()} | Due:${receipt.currency} ${(receipt.balanceDue ?? 0).toLocaleString()}`,
+      isCompact
+        ? `Pay : ${receipt.paymentMethod}`
+        : `Payment      : ${receipt.paymentStatus} (${receipt.paymentMethod})`,
     );
-  } else {
-    line(`Pay : ${receipt.paymentMethod}`);
   }
 
-  // Compact QR on Channeling Chits only (for arrival scan)
-  if (isChit && receipt.qrToken) {
+  if (shouldShowQr) {
     line(sep);
     align(1);
-    pushQrCode(receipt.qrToken, is58mm ? 3 : 4);
+    if (!isCompact) {
+      bold(true);
+      line('SCAN AT RECEPTION ON ARRIVAL');
+      bold(false);
+    }
+    pushQrCode(receipt.qrToken, isCompact ? (is58mm ? 3 : 4) : is58mm ? 5 : 6);
+    line('');
+    bold(true);
     line(receipt.qrToken);
+    bold(false);
   }
 
-  line('\n\n');
+  if (fields.showFooter && footerText) {
+    line(sep);
+    align(1);
+    line(footerText);
+  }
+  if (!isCompact && fields.showPrintedTime) {
+    align(1);
+    line(`Printed: ${printedTimeFull}`);
+  }
+
+  line(isCompact ? '\n\n' : '\n\n\n');
   bytes.push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0 auto-cut
   return bytes;
 }
@@ -223,8 +320,14 @@ function buildReceiptHtml(
   autoPrintOnLoad: boolean,
   copyInfo?: ReceiptCopyInfo,
 ): string {
+  const tpl = mergePrintTemplate(receipt.printConfig?.templateConfig);
   const isChit = receipt.type === 'CHANNELING_CHIT';
-  const copyLabel = getCopyBannerLabel(copyInfo);
+  const isOfficeCopy = (copyInfo?.copyIndex ?? 1) >= 2;
+  const isCompact = (isOfficeCopy ? tpl.officeLayout : tpl.customerLayout) === 'COMPACT';
+  const fields = isOfficeCopy ? tpl.officeFields : tpl.customerFields;
+  const copyLabel = getCopyBannerLabel(tpl, copyInfo);
+  const headerTitle = tpl.headerTitle.trim() || receipt.clinicName;
+  const footerText = tpl.footerText.trim() || receipt.receiptFooter || '';
   const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
   const balanceDue = receipt.balanceDue ?? 0;
   const paidAmount = receipt.paidAmount ?? 0;
@@ -234,12 +337,17 @@ function buildReceiptHtml(
         minute: '2-digit',
       })
     : 'TBA';
-  const printedTime = new Date(receipt.printedAt).toLocaleString([], {
+  const dateFormatted = new Date(receipt.sessionDate).toLocaleDateString();
+  const printedTimeShort = new Date(receipt.printedAt).toLocaleString([], {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
   });
+  const printedTimeFull = new Date(receipt.printedAt).toLocaleString();
+  const shouldShowQr = Boolean(
+    qrSvg && (isChit ? fields.showQrOnChit : fields.showQrOnReceipt),
+  );
 
   return `<!DOCTYPE html>
 <html>
@@ -252,84 +360,150 @@ function buildReceiptHtml(
     body {
       width: ${paperWidthMm}mm;
       margin: 0;
-      padding: 2mm 3mm;
+      padding: ${isCompact ? '2mm 3mm' : '4mm'};
       font-family: 'Courier New', Courier, monospace;
-      font-size: ${paperWidthMm === 58 ? '10px' : '11px'};
-      line-height: 1.25;
+      font-size: ${isCompact ? (paperWidthMm === 58 ? '10px' : '11px') : paperWidthMm === 58 ? '10.5px' : '12px'};
+      line-height: ${isCompact ? '1.25' : '1.38'};
       color: #000;
       background: #fff;
     }
     .center { text-align: center; }
     .bold { font-weight: bold; }
-    .title { font-size: 13px; font-weight: bold; }
-    .divider { border-top: 1px dashed #000; margin: 3px 0; }
-    .row { display: flex; justify-content: space-between; gap: 4px; margin: 1px 0; }
+    .title { font-size: ${isCompact ? '13px' : '15px'}; font-weight: bold; }
+    .divider { border-top: 1px dashed #000; margin: ${isCompact ? '3px 0' : '6px 0'}; }
+    .row { display: flex; justify-content: space-between; gap: 4px; margin: ${isCompact ? '1px 0' : '2px 0'}; }
     .queue-bar {
-      border: 1.5px solid #000;
-      padding: 2px 4px;
-      margin: 4px 0;
+      border: ${isCompact ? '1.5px' : '2px'} solid #000;
+      padding: ${isCompact ? '2px 4px' : '6px'};
+      margin: ${isCompact ? '4px 0' : '8px 0'};
       text-align: center;
     }
-    .queue-num { font-size: 22px; font-weight: bold; line-height: 1.1; }
+    .queue-num { font-size: ${isCompact ? '22px' : '30px'}; font-weight: bold; line-height: 1.1; }
     .badge {
       border: 1px solid #000;
-      padding: 1px 4px;
-      margin: 2px 0;
+      padding: ${isCompact ? '1px 4px' : '2px 4px'};
+      margin: ${isCompact ? '2px 0' : '4px 0'};
       font-weight: bold;
       text-align: center;
-      font-size: 10px;
+      font-size: ${isCompact ? '10px' : '11px'};
     }
-    .qr { display: flex; justify-content: center; margin: 3px 0 1px; }
-    .qr svg { width: 92px; height: 92px; }
-    .small { font-size: 9.5px; }
+    .qr { display: flex; justify-content: center; margin: ${isCompact ? '3px 0 1px' : '8px 0 4px'}; }
+    .qr svg { width: ${isCompact ? '90px' : '128px'}; height: ${isCompact ? '90px' : '128px'}; }
+    .small { font-size: ${isCompact ? '9.5px' : '10.5px'}; }
   </style>
 </head>
 <body>
   <div class="center">
-    <div class="title">${escapeHtml(receipt.clinicName)}</div>
-    <div class="small">${escapeHtml(receipt.branchName)}${receipt.clinicPhone ? ` · ${escapeHtml(receipt.clinicPhone)}` : ''}</div>
+    <div class="title">${escapeHtml(headerTitle)}</div>
+    ${tpl.headerSubtitle.trim() ? `<div class="small">${escapeHtml(tpl.headerSubtitle.trim())}</div>` : ''}
+    ${
+      isCompact
+        ? `<div class="small">${escapeHtml(receipt.branchName)}${fields.showPhone && receipt.clinicPhone ? ` · ${escapeHtml(receipt.clinicPhone)}` : ''}</div>`
+        : `<div class="small">${escapeHtml(receipt.branchName)}</div>
+           ${fields.showBranchAddress && receipt.clinicAddress ? `<div class="small">${escapeHtml(receipt.clinicAddress)}</div>` : ''}
+           ${fields.showPhone && receipt.clinicPhone ? `<div class="small">Tel: ${escapeHtml(receipt.clinicPhone)}</div>` : ''}`
+    }
   </div>
+
+  ${!isCompact ? '<div class="divider"></div>' : ''}
   <div class="badge">${
     copyLabel
-      ? `${isChit ? 'CHIT' : 'RECEIPT'} — ${escapeHtml(copyLabel)}`
+      ? `${isChit ? 'CHANNELING CHIT' : 'PAYMENT RECEIPT'} — ${escapeHtml(copyLabel)}`
       : isChit
-        ? 'CHANNELING CHIT'
+        ? 'PATIENT CHANNELING CHIT'
         : 'PAYMENT RECEIPT'
   }</div>
   ${
     receipt.isDuplicate && !copyLabel
-      ? `<div class="center small bold">DUPLICATE #${receipt.printCount}</div>`
+      ? `<div class="center small bold">*** DUPLICATE COPY (Reprint #${receipt.printCount}) ***</div>`
       : ''
   }
 
-  <div class="row"><span>Inv: <span class="bold">${escapeHtml(receipt.receiptNumber)}</span></span><span>${escapeHtml(printedTime)}</span></div>
-  <div class="row"><span>Dr: <span class="bold">${escapeHtml(receipt.doctorName)}</span></span></div>
-  <div class="row"><span>Pt: <span class="bold">${escapeHtml(receipt.patientName)}</span></span></div>
-  <div class="row small"><span>ID: ${escapeHtml(receipt.patientCode)}</span><span>${escapeHtml(receipt.patientMobile)}</span></div>
-
-  <div class="queue-bar">
-    <span class="queue-num">QUEUE #${receipt.queueNumber ?? '-'}</span>
-    <div class="small">ETA: ${escapeHtml(etaFormatted)} · ${escapeHtml(receipt.sessionLabel)}</div>
-  </div>
-
-  <div class="row small">
-    <span>Dr:${receipt.doctorFee.toLocaleString()} + Cln:${receipt.clinicServiceFee.toLocaleString()}${receipt.discountAmount > 0 ? ` -Disc:${receipt.discountAmount.toLocaleString()}` : ''}</span>
-  </div>
-  <div class="row bold">
-    <span>TOTAL: ${escapeHtml(receipt.currency)} ${receipt.totalPayable.toLocaleString()}</span>
-    <span>[${escapeHtml(receipt.paymentStatus)}]</span>
-  </div>
   ${
-    balanceDue > 0
-      ? `<div class="row small bold"><span>Paid: ${paidAmount.toLocaleString()}</span><span>Due: ${escapeHtml(receipt.currency)} ${balanceDue.toLocaleString()}</span></div>`
-      : `<div class="row small"><span>Method: ${escapeHtml(receipt.paymentMethod)}</span></div>`
+    isCompact
+      ? `<div class="row"><span>Inv: <span class="bold">${escapeHtml(receipt.receiptNumber)}</span></span>${fields.showPrintedTime ? `<span>${escapeHtml(printedTimeShort)}</span>` : ''}</div>
+         <div class="row"><span>Dr: <span class="bold">${escapeHtml(receipt.doctorName)}</span></span></div>
+         <div class="row"><span>Pt: <span class="bold">${escapeHtml(receipt.patientName)}</span></span></div>
+         ${
+           fields.showPatientId || fields.showPatientMobile
+             ? `<div class="row small"><span>${fields.showPatientId ? `ID: ${escapeHtml(receipt.patientCode)}` : ''}</span><span>${fields.showPatientMobile ? escapeHtml(receipt.patientMobile) : ''}</span></div>`
+             : ''
+         }`
+      : `<div class="divider"></div>
+         <div class="row"><span>Invoice No:</span><span class="bold">${escapeHtml(receipt.receiptNumber)}</span></div>
+         <div class="row"><span>Chit Ref:</span><span>${escapeHtml(receipt.channelChitNumber)}</span></div>
+         <div class="row"><span>Date:</span><span>${escapeHtml(dateFormatted)}</span></div>
+         <div class="row"><span>Doctor:</span><span class="bold">${escapeHtml(receipt.doctorName)}</span></div>
+         ${fields.showSessionLabel ? `<div class="row"><span>Session:</span><span>${escapeHtml(receipt.sessionLabel)}</span></div>` : ''}
+         <div class="divider"></div>
+         <div class="row"><span>Patient:</span><span class="bold">${escapeHtml(receipt.patientName)}</span></div>
+         ${fields.showPatientId ? `<div class="row"><span>Patient ID:</span><span>${escapeHtml(receipt.patientCode)}</span></div>` : ''}
+         ${fields.showPatientMobile ? `<div class="row"><span>Mobile:</span><span>${escapeHtml(receipt.patientMobile)}</span></div>` : ''}`
   }
 
   ${
-    isChit && qrSvg
+    fields.showQueueBox
+      ? `<div class="queue-bar">
+          ${!isCompact ? '<div class="small bold">QUEUE NUMBER</div>' : ''}
+          <div class="queue-num">${isCompact ? `QUEUE #${receipt.queueNumber ?? '-'}` : `#${receipt.queueNumber ?? '-'}`}</div>
+          ${
+            fields.showEta
+              ? `<div class="small">${
+                  isCompact && fields.showSessionLabel
+                    ? `ETA: ${escapeHtml(etaFormatted)} · ${escapeHtml(receipt.sessionLabel)}`
+                    : `Approx. ETA: ${escapeHtml(etaFormatted)}`
+                }</div>`
+              : ''
+          }
+        </div>`
+      : ''
+  }
+
+  <div class="divider"></div>
+  ${
+    fields.showFeeBreakdown
+      ? isCompact
+        ? `<div class="row small"><span>Dr:${receipt.doctorFee.toLocaleString()} + Cln:${receipt.clinicServiceFee.toLocaleString()}${receipt.discountAmount > 0 ? ` -Disc:${receipt.discountAmount.toLocaleString()}` : ''}</span></div>`
+        : `<div class="row"><span>Doctor Fee:</span><span>${escapeHtml(receipt.currency)} ${receipt.doctorFee.toLocaleString()}</span></div>
+           <div class="row"><span>Clinic Charge:</span><span>${escapeHtml(receipt.currency)} ${receipt.clinicServiceFee.toLocaleString()}</span></div>
+           ${receipt.discountAmount > 0 ? `<div class="row"><span>Discount:</span><span>-${escapeHtml(receipt.currency)} ${receipt.discountAmount.toLocaleString()}</span></div>` : ''}
+           <div class="divider"></div>`
+      : ''
+  }
+  <div class="row bold">
+    <span>${isCompact ? 'TOTAL:' : 'TOTAL PAYABLE:'}</span>
+    <span>${escapeHtml(receipt.currency)} ${receipt.totalPayable.toLocaleString()}${isCompact ? ` [${escapeHtml(receipt.paymentStatus)}]` : ''}</span>
+  </div>
+  ${
+    balanceDue > 0
+      ? `<div class="row small"><span>Paid:</span><span>${escapeHtml(receipt.currency)} ${paidAmount.toLocaleString()}</span></div>
+         <div class="row small bold"><span>BALANCE DUE:</span><span>${escapeHtml(receipt.currency)} ${balanceDue.toLocaleString()}</span></div>`
+      : ''
+  }
+  ${
+    fields.showPaymentMethod
+      ? `<div class="row small"><span>Payment:</span><span>${isCompact ? escapeHtml(receipt.paymentMethod) : `${escapeHtml(receipt.paymentStatus)} (${escapeHtml(receipt.paymentMethod)})`}</span></div>`
+      : ''
+  }
+
+  ${
+    shouldShowQr
       ? `<div class="divider"></div>
+         ${!isCompact ? '<div class="center small bold">SCAN AT RECEPTION ON ARRIVAL</div>' : ''}
          <div class="qr">${qrSvg}</div>
          <div class="center small bold">${escapeHtml(receipt.qrToken)}</div>`
+      : ''
+  }
+
+  ${
+    fields.showFooter && footerText
+      ? `<div class="divider"></div>
+         <div class="center small">${escapeHtml(footerText)}</div>`
+      : ''
+  }
+  ${
+    !isCompact && fields.showPrintedTime
+      ? `<div class="center small" style="margin-top:4px;">Printed: ${escapeHtml(printedTimeFull)}</div>`
       : ''
   }
   ${
@@ -439,11 +613,11 @@ export async function printReceiptDirect(
 
   // Step 2: Hidden-iframe direct browser print (no preview modal, no popup blocker)
   let qrSvg = '';
-  if (receipt.type === 'CHANNELING_CHIT' && receipt.qrToken) {
+  if (receipt.qrToken) {
     try {
       qrSvg = await QRCode.toString(receipt.qrToken, {
         type: 'svg',
-        width: 140,
+        width: 128,
         margin: 1,
       });
     } catch {
@@ -509,11 +683,11 @@ export async function printReceiptBatchAutoCut(
 
   // Fallback for browser --kiosk-printing: dispatch separate print jobs sequentially so driver auto-cuts each copy
   let qrSvg = '';
-  if (receipt.type === 'CHANNELING_CHIT' && receipt.qrToken) {
+  if (receipt.qrToken) {
     try {
       qrSvg = await QRCode.toString(receipt.qrToken, {
         type: 'svg',
-        width: 96,
+        width: 128,
         margin: 1,
       });
     } catch {

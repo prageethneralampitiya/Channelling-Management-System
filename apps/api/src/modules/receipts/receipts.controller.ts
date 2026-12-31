@@ -103,6 +103,7 @@ export class ReceiptsController {
           receiptPrintCopies: true,
           printCopyMode: true,
           printCopyDelaySeconds: true,
+          printTemplateConfig: true,
         },
       }),
     ]);
@@ -195,6 +196,7 @@ export class ReceiptsController {
               ? 'AUTO_DELAY'
               : 'AUTO_CUT',
         delaySeconds: entitlement?.printCopyDelaySeconds ?? 4,
+        templateConfig: entitlement?.printTemplateConfig ?? null,
       },
     };
   }

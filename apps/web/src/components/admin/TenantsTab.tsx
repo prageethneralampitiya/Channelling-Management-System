@@ -1,8 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Globe, Pencil, Plus, Printer, X } from 'lucide-react';
+import { Globe, Pencil, Plus, Printer, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import {
+  DEFAULT_PRINT_TEMPLATE,
+  PRINT_FIELD_OPTIONS,
+  PrintCopyFieldFlags,
+  PrintTemplateConfig,
+  mergePrintTemplate,
+} from '@/lib/printTemplate';
 
 interface Props {
   activeTenantId: string | null;
@@ -35,8 +42,10 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
     receiptPrintCopies: 1,
     printCopyMode: 'AUTO_CUT' as 'AUTO_CUT' | 'AUTO_DELAY' | 'WAIT_CONFIRM',
     printCopyDelaySeconds: 4,
+    printTemplateConfig: mergePrintTemplate(null) as PrintTemplateConfig,
   };
   const [form, setForm] = useState(emptyForm);
+  const [showTemplateEditor, setShowTemplateEditor] = useState(false);
 
   async function loadTenants() {
     try {
@@ -53,7 +62,8 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
 
   function openCreate() {
     setEditingId(null);
-    setForm(emptyForm);
+    setForm({ ...emptyForm, printTemplateConfig: mergePrintTemplate(null) });
+    setShowTemplateEditor(false);
     setShowForm(true);
     setError('');
     setSuccess('');
@@ -81,10 +91,28 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
             ? 'AUTO_DELAY'
             : 'AUTO_CUT',
       printCopyDelaySeconds: t.featureEntitlement?.printCopyDelaySeconds ?? 4,
+      printTemplateConfig: mergePrintTemplate(t.featureEntitlement?.printTemplateConfig),
     });
+    setShowTemplateEditor(false);
     setShowForm(true);
     setError('');
     setSuccess('');
+  }
+
+  function toggleTemplateField(
+    target: 'customerFields' | 'officeFields',
+    key: keyof PrintCopyFieldFlags,
+  ) {
+    setForm((prev) => ({
+      ...prev,
+      printTemplateConfig: {
+        ...prev.printTemplateConfig,
+        [target]: {
+          ...prev.printTemplateConfig[target],
+          [key]: !prev.printTemplateConfig[target][key],
+        },
+      },
+    }));
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -109,6 +137,7 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
             receiptPrintCopies: Number(form.receiptPrintCopies) || 1,
             printCopyMode: form.printCopyMode,
             printCopyDelaySeconds: Number(form.printCopyDelaySeconds) || 4,
+            printTemplateConfig: form.printTemplateConfig,
           }),
         });
         setSuccess(`Clinic "${form.name}" updated.`);
@@ -131,6 +160,7 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
             receiptPrintCopies: Number(form.receiptPrintCopies) || 1,
             printCopyMode: form.printCopyMode,
             printCopyDelaySeconds: Number(form.printCopyDelaySeconds) || 4,
+            printTemplateConfig: form.printTemplateConfig,
           }),
         });
         setSuccess(`Clinic "${form.name}" created with default Main Branch.`);
@@ -363,6 +393,222 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs disabled:bg-slate-100 disabled:text-slate-400"
                   />
                 </div>
+              </div>
+
+              {/* Invoice & Printed Fields Customizer Toggle */}
+              <div className="border-t border-teal-100 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplateEditor((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    {showTemplateEditor
+                      ? 'Hide Invoice & Printed Details Customizer'
+                      : 'Customize Invoice Layout & Printed Fields (Customer vs Office Copy)'}
+                  </button>
+                  {showTemplateEditor && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          printTemplateConfig: mergePrintTemplate(DEFAULT_PRINT_TEMPLATE),
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900"
+                    >
+                      <RotateCcw className="h-3 w-3" /> Reset Defaults
+                    </button>
+                  )}
+                </div>
+
+                {showTemplateEditor && (
+                  <div className="mt-3 space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+                    {/* Text & Copy Labels */}
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          Custom Header Title (optional)
+                        </label>
+                        <input
+                          value={form.printTemplateConfig.headerTitle}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              printTemplateConfig: {
+                                ...form.printTemplateConfig,
+                                headerTitle: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder="Leave blank to use Clinic Name"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          Header Subtitle (optional)
+                        </label>
+                        <input
+                          value={form.printTemplateConfig.headerSubtitle}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              printTemplateConfig: {
+                                ...form.printTemplateConfig,
+                                headerSubtitle: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder="e.g. Channeling & Medical Centre"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          Custom Footer Message (optional)
+                        </label>
+                        <input
+                          value={form.printTemplateConfig.footerText}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              printTemplateConfig: {
+                                ...form.printTemplateConfig,
+                                footerText: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder="Leave blank to use Branch Footer"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Customer Copy vs Doctor's / Office Copy Settings */}
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {/* Customer Copy */}
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-900">
+                            Copy 1 — Customer Copy
+                          </span>
+                          <select
+                            value={form.printTemplateConfig.customerLayout}
+                            onChange={(e) =>
+                              setForm({
+                                ...form,
+                                printTemplateConfig: {
+                                  ...form.printTemplateConfig,
+                                  customerLayout: e.target.value as 'STANDARD' | 'COMPACT',
+                                },
+                              })
+                            }
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold"
+                          >
+                            <option value="STANDARD">Standard (Full Readable)</option>
+                            <option value="COMPACT">Compact (Mini)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600">
+                            Printed Copy Title
+                          </label>
+                          <input
+                            value={form.printTemplateConfig.customerCopyTitle}
+                            onChange={(e) =>
+                              setForm({
+                                ...form,
+                                printTemplateConfig: {
+                                  ...form.printTemplateConfig,
+                                  customerCopyTitle: e.target.value,
+                                },
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          {PRINT_FIELD_OPTIONS.map((opt) => (
+                            <label
+                              key={`cust-${opt.key}`}
+                              className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={form.printTemplateConfig.customerFields[opt.key]}
+                                onChange={() => toggleTemplateField('customerFields', opt.key)}
+                                className="accent-teal-600"
+                              />
+                              <span>{opt.label}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Doctor's / Office Copy */}
+                      <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-3 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-teal-900">
+                            Copy 2+ — Doctor&apos;s / Office Copy
+                          </span>
+                          <select
+                            value={form.printTemplateConfig.officeLayout}
+                            onChange={(e) =>
+                              setForm({
+                                ...form,
+                                printTemplateConfig: {
+                                  ...form.printTemplateConfig,
+                                  officeLayout: e.target.value as 'COMPACT' | 'STANDARD',
+                                },
+                              })
+                            }
+                            className="rounded-md border border-teal-300 bg-white px-2 py-1 text-[11px] font-semibold text-teal-900"
+                          >
+                            <option value="COMPACT">Compact (Mini Roll-Saver)</option>
+                            <option value="STANDARD">Standard (Full Readable)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600">
+                            Printed Copy Title
+                          </label>
+                          <input
+                            value={form.printTemplateConfig.officeCopyTitle}
+                            onChange={(e) =>
+                              setForm({
+                                ...form,
+                                printTemplateConfig: {
+                                  ...form.printTemplateConfig,
+                                  officeCopyTitle: e.target.value,
+                                },
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          {PRINT_FIELD_OPTIONS.map((opt) => (
+                            <label
+                              key={`off-${opt.key}`}
+                              className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={form.printTemplateConfig.officeFields[opt.key]}
+                                onChange={() => toggleTemplateField('officeFields', opt.key)}
+                                className="accent-teal-600"
+                              />
+                              <span>{opt.label}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
