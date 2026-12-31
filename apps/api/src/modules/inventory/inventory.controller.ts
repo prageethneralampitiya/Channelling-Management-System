@@ -214,7 +214,13 @@ export class InventoryController {
     return this.inventoryService.getAlerts(tenantId, user, branchId);
   }
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.RECEPTIONIST,
+    RoleCode.DOCTOR,
+  )
   @Get('items')
   async listItems(
     @CurrentUser() user: AuthUser,

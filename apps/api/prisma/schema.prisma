@@ -161,6 +161,9 @@ model Tenant {
   inventoryItems      InventoryItem[]
   inventoryBatches    InventoryBatch[]
   stockMovements      StockMovement[]
+  prescriptions       Prescription[]
+  pharmacySales       PharmacySale[]
+  pharmacyReturns     PharmacyReturn[]
 }
 
 model Branch {
@@ -193,6 +196,9 @@ model Branch {
   printerSettings  PrinterSetting[]
   inventoryBatches InventoryBatch[]
   stockMovements   StockMovement[]
+  prescriptions    Prescription[]
+  pharmacySales    PharmacySale[]
+  pharmacyReturns  PharmacyReturn[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -313,6 +319,7 @@ model Doctor {
   feeConfigs     FeeConfig[]
   settlements    DoctorSettlement[]
   consultations  Consultation[]
+  prescriptions  Prescription[]
 
   @@index([tenantId])
 }
@@ -438,6 +445,8 @@ model Patient {
   appointments  Appointment[]
   queueEntries  QueueEntry[]
   consultations Consultation[]
+  prescriptions Prescription[]
+  pharmacySales PharmacySale[]
 
   @@unique([tenantId, patientCode])
   @@index([tenantId, mobile])
@@ -473,8 +482,10 @@ model Appointment {
   patient      Patient        @relation(fields: [patientId], references: [id], onDelete: Restrict)
   queueEntry   QueueEntry?
   payments     Payment[]
-  receipts     Receipt[]
-  consultation Consultation?
+  receipts      Receipt[]
+  consultation  Consultation?
+  prescriptions Prescription[]
+  pharmacySales PharmacySale[]
 
   @@unique([tenantId, channelChitNumber])
   @@index([tenantId, branchId, sessionId])
@@ -806,8 +817,10 @@ model InventoryItem {
 
   tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   category  InventoryCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  batches   InventoryBatch[]
-  movements StockMovement[]
+  batches           InventoryBatch[]
+  movements         StockMovement[]
+  prescriptionItems PrescriptionItem[]
+  pharmacySaleItems PharmacySaleItem[]
 
   @@unique([tenantId, sku])
   @@index([tenantId, name])
@@ -832,8 +845,9 @@ model InventoryBatch {
   tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch    Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
   item      InventoryItem   @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  supplier  Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  movements StockMovement[]
+  supplier          Supplier?          @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  movements         StockMovement[]
+  pharmacySaleItems PharmacySaleItem[]
 
   @@unique([branchId, itemId, batchNumber])
   @@index([tenantId, branchId, itemId])
@@ -864,5 +878,142 @@ model StockMovement {
   @@index([tenantId, branchId, createdAt])
   @@index([itemId, createdAt])
   @@index([batchId])
+}
+
+// ============================================================================
+// MODULE 17: PHARMACY, PRESCRIPTIONS & RETURNS (PHASE B)
+// ============================================================================
+
+enum PrescriptionStatus {
+  PENDING
+  PARTIALLY_DISPENSED
+  DISPENSED
+  CANCELLED
+}
+
+enum PharmacySaleStatus {
+  COMPLETED
+  PARTIALLY_RETURNED
+  RETURNED
+  VOIDED
+}
+
+enum ReturnCondition {
+  UNOPENED_RESTOCKABLE
+  OPENED_QUARANTINE
+  DAMAGED_QUARANTINE
+  EXPIRED_QUARANTINE
+}
+
+model Prescription {
+  id            String             @id @default(cuid())
+  tenantId      String
+  branchId      String
+  doctorId      String
+  patientId     String
+  appointmentId String?
+  status        PrescriptionStatus @default(PENDING)
+  notes         String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch        Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  doctor        Doctor             @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  patient       Patient            @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  appointment   Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  items         PrescriptionItem[]
+  pharmacySales PharmacySale[]
+
+  @@index([tenantId, branchId, status, createdAt])
+  @@index([patientId])
+}
+
+model PrescriptionItem {
+  id                 String  @id @default(cuid())
+  prescriptionId     String
+  inventoryItemId    String?
+  medicineName       String
+  dosage             String? // e.g. "1 tablet"
+  frequency          String? // e.g. "TDS (3x daily)"
+  durationDays       Int?
+  quantityPrescribed Int
+  quantityDispensed  Int     @default(0)
+  instructions       String?
+
+  prescription  Prescription   @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: SetNull)
+
+  @@index([prescriptionId])
+}
+
+model PharmacySale {
+  id             String             @id @default(cuid())
+  tenantId       String
+  branchId       String
+  patientId      String?
+  patientName    String             // Stored directly so OTC walk-ins work too
+  appointmentId  String?
+  prescriptionId String?
+  saleNumber     String             // Branch-unique e.g. "PHM-MAIN-00001"
+  subtotal       Decimal            @db.Decimal(10, 2)
+  discountAmount Decimal            @default(0.00) @db.Decimal(10, 2)
+  totalAmount    Decimal            @db.Decimal(10, 2)
+  paymentMethod  PaymentMethod      @default(CASH)
+  paymentStatus  PaymentStatus      @default(PAID)
+  status         PharmacySaleStatus @default(COMPLETED)
+  printCount     Int                @default(0)
+  dispensedById  String?
+  createdAt      DateTime           @default(now())
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  patient      Patient?           @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  appointment  Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  prescription Prescription?      @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
+  items        PharmacySaleItem[]
+  returns      PharmacyReturn[]
+
+  @@unique([branchId, saleNumber])
+  @@index([tenantId, branchId, createdAt])
+}
+
+model PharmacySaleItem {
+  id        String  @id @default(cuid())
+  saleId    String
+  itemId    String
+  batchId   String
+  quantity  Int
+  unitPrice Decimal @db.Decimal(10, 2)
+  lineTotal Decimal @db.Decimal(10, 2)
+
+  sale    PharmacySale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  item    InventoryItem    @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  batch   InventoryBatch   @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  returns PharmacyReturn[]
+
+  @@index([saleId])
+}
+
+model PharmacyReturn {
+  id            String          @id @default(cuid())
+  tenantId      String
+  branchId      String
+  saleId        String
+  saleItemId    String
+  quantity      Int
+  refundAmount  Decimal         @db.Decimal(10, 2)
+  condition     ReturnCondition
+  restocked     Boolean         @default(false)
+  reason        String
+  processedById String?
+  createdAt     DateTime        @default(now())
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch   Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  sale     PharmacySale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  saleItem PharmacySaleItem @relation(fields: [saleItemId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, saleId])
 }
 

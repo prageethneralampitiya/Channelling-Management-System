@@ -10,10 +10,13 @@ import {
   Clock,
   LogOut,
   PauseCircle,
+  Pill,
   Play,
   PlayCircle,
+  Plus,
   RotateCcw,
   SkipForward,
+  Trash2,
   UserX,
   XCircle,
 } from 'lucide-react';
@@ -43,6 +46,14 @@ function DoctorPortalContent() {
   const [sessionId, setSessionId] = useState('');
   const [queueData, setQueueData] = useState<any>(null);
   const [notice, setNotice] = useState('');
+  const [rxEnabled, setRxEnabled] = useState(false);
+  const [inventoryItems, setInventoryItems] = useState<any[]>([]);
+  const [showRxForm, setShowRxForm] = useState(false);
+  const [rxNotes, setRxNotes] = useState('');
+  const [rxLines, setRxLines] = useState<
+    { inventoryItemId: string; medicineName: string; dosage: string; frequency: string; quantityPrescribed: number }[]
+  >([]);
+  const [sendingRx, setSendingRx] = useState(false);
   const socketRef = useRef<Socket | null>(null);
   const sessionIdRef = useRef<string>('');
 
@@ -62,6 +73,15 @@ function DoctorPortalContent() {
 
   useEffect(() => {
     loadSessions().catch((err) => setNotice(err.message));
+    apiFetch('/inventory/entitlements')
+      .then(async (ent) => {
+        if (ent?.inventoryEnabled && ent?.pharmacyEnabled) {
+          setRxEnabled(true);
+          const list = await apiFetch<any[]>('/inventory/items').catch(() => []);
+          setInventoryItems(list);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -166,6 +186,40 @@ function DoctorPortalContent() {
       await Promise.all([loadSessions(), loadQueue(sessionId)]);
     } catch (err: any) {
       setNotice(err.message);
+    }
+  }
+
+  async function handleSendPrescription(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeEntry || !activeSession || rxLines.length === 0) return;
+    setSendingRx(true);
+    setNotice('');
+    try {
+      await apiFetch('/pharmacy/prescriptions', {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId: activeSession.branchId || activeSession.branch?.id,
+          doctorId: activeSession.doctorId || activeSession.doctor?.id,
+          patientId: activeEntry.patient.id,
+          appointmentId: activeEntry.appointment?.id,
+          notes: rxNotes || undefined,
+          items: rxLines.map((l) => ({
+            inventoryItemId: l.inventoryItemId || undefined,
+            medicineName: l.medicineName,
+            dosage: l.dosage || undefined,
+            frequency: l.frequency || undefined,
+            quantityPrescribed: Number(l.quantityPrescribed) || 1,
+          })),
+        }),
+      });
+      setNotice(`Prescription sent to Pharmacy for ${activeEntry.patient.fullName}.`);
+      setShowRxForm(false);
+      setRxNotes('');
+      setRxLines([]);
+    } catch (err: any) {
+      setNotice(err.message || 'Failed to send prescription');
+    } finally {
+      setSendingRx(false);
     }
   }
 
@@ -349,7 +403,155 @@ function DoctorPortalContent() {
                   >
                     <SkipForward className="h-4 w-4" /> Skip Patient
                   </button>
+                  {rxEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowRxForm((v) => !v);
+                        if (rxLines.length === 0) {
+                          const first = inventoryItems[0];
+                          setRxLines([
+                            {
+                              inventoryItemId: first?.id || '',
+                              medicineName: first
+                                ? `${first.name}${first.strength ? ` ${first.strength}` : ''}`
+                                : '',
+                              dosage: '1 tablet',
+                              frequency: 'TDS',
+                              quantityPrescribed: 10,
+                            },
+                          ]);
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                    >
+                      <Pill className="h-4 w-4" /> Write Prescription
+                    </button>
+                  )}
                 </div>
+
+                {showRxForm && (
+                  <form
+                    onSubmit={handleSendPrescription}
+                    className="mt-5 space-y-3 rounded-xl border border-indigo-200 bg-white p-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wide text-indigo-800">
+                        Send Prescription to Pharmacy
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRxLines((prev) => [
+                            ...prev,
+                            {
+                              inventoryItemId: inventoryItems[0]?.id || '',
+                              medicineName: inventoryItems[0]?.name || '',
+                              dosage: '1 tablet',
+                              frequency: 'TDS',
+                              quantityPrescribed: 10,
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-indigo-200 px-2 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                      >
+                        <Plus className="h-3 w-3" /> Add Medicine
+                      </button>
+                    </div>
+                    {rxLines.map((line, idx) => (
+                      <div key={idx} className="grid gap-2 sm:grid-cols-12 items-center">
+                        <select
+                          value={line.inventoryItemId}
+                          onChange={(e) => {
+                            const chosen = inventoryItems.find((i) => i.id === e.target.value);
+                            setRxLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx
+                                  ? {
+                                      ...l,
+                                      inventoryItemId: e.target.value,
+                                      medicineName: chosen
+                                        ? `${chosen.name}${chosen.strength ? ` ${chosen.strength}` : ''}`
+                                        : l.medicineName,
+                                    }
+                                  : l,
+                              ),
+                            );
+                          }}
+                          className="sm:col-span-5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                        >
+                          <option value="">Custom medicine name...</option>
+                          {inventoryItems.map((it) => (
+                            <option key={it.id} value={it.id}>
+                              {it.name} {it.strength || ''} ({it.usableQty} left)
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          required
+                          value={line.medicineName}
+                          onChange={(e) =>
+                            setRxLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx ? { ...l, medicineName: e.target.value } : l,
+                              ),
+                            )
+                          }
+                          placeholder="Medicine name"
+                          className="sm:col-span-3 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                        />
+                        <input
+                          value={line.frequency}
+                          onChange={(e) =>
+                            setRxLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx ? { ...l, frequency: e.target.value } : l,
+                              ),
+                            )
+                          }
+                          placeholder="TDS / BD"
+                          className="sm:col-span-2 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                        />
+                        <input
+                          required
+                          type="number"
+                          min={1}
+                          value={line.quantityPrescribed}
+                          onChange={(e) =>
+                            setRxLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx
+                                  ? { ...l, quantityPrescribed: Number(e.target.value) || 1 }
+                                  : l,
+                              ),
+                            )
+                          }
+                          className="sm:col-span-1 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setRxLines((prev) => prev.filter((_, i) => i !== idx))}
+                          className="sm:col-span-1 flex justify-center text-rose-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                    <input
+                      value={rxNotes}
+                      onChange={(e) => setRxNotes(e.target.value)}
+                      placeholder="Optional prescription notes..."
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={sendingRx}
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {sendingRx ? 'Sending...' : 'Send Prescription to Pharmacy'}
+                    </button>
+                  </form>
+                )}
               </div>
             ) : (
               <div className="mt-6 rounded-xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500">
