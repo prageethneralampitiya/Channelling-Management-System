@@ -74,8 +74,8 @@ class UpdateEntitlementsDto {
   receiptPrintCopies?: number;
 
   @IsOptional()
-  @IsIn(['AUTO_DELAY', 'WAIT_CONFIRM'])
-  printCopyMode?: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+  @IsIn(['AUTO_CUT', 'AUTO_DELAY', 'WAIT_CONFIRM'])
+  printCopyMode?: 'AUTO_CUT' | 'AUTO_DELAY' | 'WAIT_CONFIRM';
 
   @IsOptional()
   @IsInt()

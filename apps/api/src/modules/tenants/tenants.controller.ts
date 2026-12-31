@@ -86,8 +86,8 @@ class CreateTenantDto {
   receiptPrintCopies?: number;
 
   @IsOptional()
-  @IsIn(['AUTO_DELAY', 'WAIT_CONFIRM'])
-  printCopyMode?: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+  @IsIn(['AUTO_CUT', 'AUTO_DELAY', 'WAIT_CONFIRM'])
+  printCopyMode?: 'AUTO_CUT' | 'AUTO_DELAY' | 'WAIT_CONFIRM';
 
   @IsOptional()
   @IsInt()
@@ -142,8 +142,8 @@ class UpdateTenantDto {
   receiptPrintCopies?: number;
 
   @IsOptional()
-  @IsIn(['AUTO_DELAY', 'WAIT_CONFIRM'])
-  printCopyMode?: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+  @IsIn(['AUTO_CUT', 'AUTO_DELAY', 'WAIT_CONFIRM'])
+  printCopyMode?: 'AUTO_CUT' | 'AUTO_DELAY' | 'WAIT_CONFIRM';
 
   @IsOptional()
   @IsInt()
@@ -270,7 +270,7 @@ export class TenantsController {
           tenantId: tenant.id,
           chitPrintCopies: dto.chitPrintCopies ?? 1,
           receiptPrintCopies: dto.receiptPrintCopies ?? 1,
-          printCopyMode: dto.printCopyMode ?? 'AUTO_DELAY',
+          printCopyMode: dto.printCopyMode ?? 'AUTO_CUT',
           printCopyDelaySeconds: dto.printCopyDelaySeconds ?? 4,
           updatedById: user.userId,
         },
@@ -329,7 +329,7 @@ export class TenantsController {
             tenantId: id,
             chitPrintCopies: dto.chitPrintCopies ?? 1,
             receiptPrintCopies: dto.receiptPrintCopies ?? 1,
-            printCopyMode: dto.printCopyMode ?? 'AUTO_DELAY',
+            printCopyMode: dto.printCopyMode ?? 'AUTO_CUT',
             printCopyDelaySeconds: dto.printCopyDelaySeconds ?? 4,
             updatedById: user.userId,
           },

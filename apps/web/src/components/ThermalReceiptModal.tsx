@@ -13,7 +13,7 @@ export interface ReceiptPrinterConfig {
 
 export interface ReceiptPrintConfig {
   copies: number;
-  copyMode: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+  copyMode: 'AUTO_CUT' | 'AUTO_DELAY' | 'WAIT_CONFIRM';
   delaySeconds: number;
 }
 
@@ -74,15 +74,32 @@ function escapeHtml(value: string): string {
 function getCopyBannerLabel(copyInfo?: ReceiptCopyInfo): string {
   if (!copyInfo || copyInfo.totalCopies <= 1) return '';
   if (copyInfo.copyIndex === 1) {
-    return `COPY 1 OF ${copyInfo.totalCopies} — PATIENT / CLINIC COPY`;
+    return copyInfo.totalCopies === 2
+      ? 'CUSTOMER COPY'
+      : `CUSTOMER COPY (1/${copyInfo.totalCopies})`;
   }
   if (copyInfo.copyIndex === 2) {
-    return `COPY 2 OF ${copyInfo.totalCopies} — DOCTOR / OFFICE COPY`;
+    return copyInfo.totalCopies === 2
+      ? "DOCTOR'S COPY"
+      : `DOCTOR'S COPY (2/${copyInfo.totalCopies})`;
   }
-  return `COPY ${copyInfo.copyIndex} OF ${copyInfo.totalCopies} — OFFICE COPY`;
+  return `OFFICE COPY (${copyInfo.copyIndex}/${copyInfo.totalCopies})`;
 }
 
-function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): string {
+function encodeBytesBase64(bytes: number[]): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Compact paper-saving ESC/POS mini-invoice builder (with auto-cut GS V 66 0).
+ * Keeps all essential info (Clinic, Copy type, Invoice No, Time, Doctor, Patient,
+ * Patient No, Queue No, Fees/Status, and compact QR on Chits) in minimal roll length.
+ */
+function buildEscPosBytes(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): number[] {
   const bytes: number[] = [];
   const pushText = (text: string) => {
     const clean = text.replace(/[\u2013\u2014]/g, '-');
@@ -106,7 +123,7 @@ function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo):
     if (dataBytes.length === 0) return;
     // Standard ESC/POS QR Code (GS ( k) — supported by Xprinter, Epson, Rongta, Bixolon
     bytes.push(0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00); // Model 2
-    bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, moduleSize); // Module size (5 or 6)
+    bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, moduleSize); // Compact module size (4)
     bytes.push(0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31); // Error correction M (49)
     const storeLen = dataBytes.length + 3;
     const pL = storeLen & 0xff;
@@ -126,79 +143,78 @@ function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo):
         minute: '2-digit',
       })
     : 'TBA';
+  const printedTime = new Date(receipt.printedAt).toLocaleString([], {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
   bytes.push(0x1b, 0x40); // ESC @ init
   align(1);
   bold(true);
   line(receipt.clinicName);
   bold(false);
-  line(receipt.branchName);
-  if (receipt.clinicPhone) line(`Tel: ${receipt.clinicPhone}`);
-  line(sep);
+  if (receipt.clinicPhone) line(`${receipt.branchName} | ${receipt.clinicPhone}`);
+  else line(receipt.branchName);
+
   bold(true);
-  line(isChit ? 'PATIENT CHANNELING CHIT' : 'PAYMENT RECEIPT');
-  if (copyLabel) line(copyLabel);
-  if (receipt.isDuplicate) line(`*** DUPLICATE COPY #${receipt.printCount} ***`);
+  line(copyLabel ? `${isChit ? 'CHIT' : 'RECEIPT'} - ${copyLabel}` : isChit ? 'CHANNELING CHIT' : 'PAYMENT RECEIPT');
+  if (receipt.isDuplicate && !copyLabel) line(`DUPLICATE #${receipt.printCount}`);
   bold(false);
   line(sep);
 
   align(0);
-  line(`Receipt : ${receipt.receiptNumber}`);
-  line(`Chit Ref: ${receipt.channelChitNumber}`);
-  line(`Doctor  : ${receipt.doctorName}`);
-  line(`Patient : ${receipt.patientName}`);
-  line(`Mobile  : ${receipt.patientMobile}`);
-  if (isChit) {
-    align(1);
-    line(sep);
-    line('QUEUE NUMBER');
-    bold(true);
-    textSize(0x11);
-    line(`#${receipt.queueNumber ?? '-'}`);
-    textSize(0x00);
-    bold(false);
-    line(`Approx. ETA: ${etaFormatted}`);
-    align(0);
-  }
-  line(sep);
-  line(`Doctor Fee   : ${receipt.currency} ${receipt.doctorFee.toLocaleString()}`);
-  line(`Clinic Charge: ${receipt.currency} ${receipt.clinicServiceFee.toLocaleString()}`);
-  if (receipt.discountAmount > 0) {
-    line(`Discount     : -${receipt.currency} ${receipt.discountAmount.toLocaleString()}`);
-  }
+  line(`Inv : ${receipt.receiptNumber}  ${printedTime}`);
+  line(`Dr  : ${receipt.doctorName}`);
+  line(`Pt  : ${receipt.patientName}`);
+  line(`ID  : ${receipt.patientCode} | ${receipt.patientMobile}`);
+
+  // Always show Queue # prominently (needed on both Customer Copy & Doctor's Copy!)
+  align(1);
   bold(true);
-  line(`TOTAL        : ${receipt.currency} ${receipt.totalPayable.toLocaleString()}`);
+  textSize(0x11);
+  line(`QUEUE #${receipt.queueNumber ?? '-'}`);
+  textSize(0x00);
+  bold(false);
+  line(`ETA: ${etaFormatted} (${receipt.sessionLabel})`);
+  align(0);
+  line(sep);
+
+  // Compact single-line fee summary to save thermal roll
+  line(
+    `Dr:${receipt.doctorFee.toLocaleString()} + Cln:${receipt.clinicServiceFee.toLocaleString()}${
+      receipt.discountAmount > 0 ? ` -Disc:${receipt.discountAmount.toLocaleString()}` : ''
+    }`,
+  );
+  bold(true);
+  line(
+    `TOTAL: ${receipt.currency} ${receipt.totalPayable.toLocaleString()}  [${receipt.paymentStatus}]`,
+  );
   bold(false);
   if ((receipt.balanceDue ?? 0) > 0) {
-    line(`Paid         : ${receipt.currency} ${(receipt.paidAmount ?? 0).toLocaleString()}`);
-    line(`Balance Due  : ${receipt.currency} ${(receipt.balanceDue ?? 0).toLocaleString()}`);
+    line(
+      `Paid:${(receipt.paidAmount ?? 0).toLocaleString()} | Due:${receipt.currency} ${(receipt.balanceDue ?? 0).toLocaleString()}`,
+    );
+  } else {
+    line(`Pay : ${receipt.paymentMethod}`);
   }
-  line(`Status       : ${receipt.paymentStatus} (${receipt.paymentMethod})`);
 
+  // Compact QR on Channeling Chits only (for arrival scan)
   if (isChit && receipt.qrToken) {
     line(sep);
     align(1);
-    bold(true);
-    line('SCAN AT RECEPTION ON ARRIVAL');
-    bold(false);
-    pushQrCode(receipt.qrToken, is58mm ? 5 : 6);
-    line('');
-    bold(true);
+    pushQrCode(receipt.qrToken, is58mm ? 3 : 4);
     line(receipt.qrToken);
-    bold(false);
   }
 
-  line(sep);
-  align(1);
-  if (receipt.receiptFooter) line(receipt.receiptFooter);
-  line('\n\n\n');
-  bytes.push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0 partial cut
+  line('\n\n');
+  bytes.push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0 auto-cut
+  return bytes;
+}
 
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
+function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): string {
+  return encodeBytesBase64(buildEscPosBytes(receipt, copyInfo));
 }
 
 function buildReceiptHtml(
@@ -218,8 +234,12 @@ function buildReceiptHtml(
         minute: '2-digit',
       })
     : 'TBA';
-  const dateFormatted = new Date(receipt.sessionDate).toLocaleDateString();
-  const printedAtFormatted = new Date(receipt.printedAt).toLocaleString();
+  const printedTime = new Date(receipt.printedAt).toLocaleString([], {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
   return `<!DOCTYPE html>
 <html>
@@ -232,105 +252,86 @@ function buildReceiptHtml(
     body {
       width: ${paperWidthMm}mm;
       margin: 0;
-      padding: 4mm;
+      padding: 2mm 3mm;
       font-family: 'Courier New', Courier, monospace;
-      font-size: ${paperWidthMm === 58 ? '10px' : '12px'};
+      font-size: ${paperWidthMm === 58 ? '10px' : '11px'};
+      line-height: 1.25;
       color: #000;
       background: #fff;
     }
     .center { text-align: center; }
     .bold { font-weight: bold; }
-    .title { font-size: 14px; font-weight: bold; }
-    .divider { border-top: 1px dashed #000; margin: 6px 0; }
-    .row { display: flex; justify-content: space-between; margin: 2px 0; }
-    .queue-box {
-      border: 2px solid #000;
-      padding: 6px;
-      margin: 8px 0;
-      text-align: center;
-    }
-    .queue-num { font-size: 30px; font-weight: bold; line-height: 1.1; }
-    .duplicate {
-      border: 1px solid #000;
+    .title { font-size: 13px; font-weight: bold; }
+    .divider { border-top: 1px dashed #000; margin: 3px 0; }
+    .row { display: flex; justify-content: space-between; gap: 4px; margin: 1px 0; }
+    .queue-bar {
+      border: 1.5px solid #000;
       padding: 2px 4px;
       margin: 4px 0;
+      text-align: center;
+    }
+    .queue-num { font-size: 22px; font-weight: bold; line-height: 1.1; }
+    .badge {
+      border: 1px solid #000;
+      padding: 1px 4px;
+      margin: 2px 0;
       font-weight: bold;
       text-align: center;
-      font-size: 11px;
+      font-size: 10px;
     }
-    .qr { display: flex; justify-content: center; margin: 8px 0 4px; }
-    .small { font-size: 10px; }
+    .qr { display: flex; justify-content: center; margin: 3px 0 1px; }
+    .qr svg { width: 92px; height: 92px; }
+    .small { font-size: 9.5px; }
   </style>
 </head>
 <body>
   <div class="center">
     <div class="title">${escapeHtml(receipt.clinicName)}</div>
-    <div class="small">${escapeHtml(receipt.branchName)}</div>
-    ${receipt.clinicAddress ? `<div class="small">${escapeHtml(receipt.clinicAddress)}</div>` : ''}
-    ${receipt.clinicPhone ? `<div class="small">Tel: ${escapeHtml(receipt.clinicPhone)}</div>` : ''}
+    <div class="small">${escapeHtml(receipt.branchName)}${receipt.clinicPhone ? ` · ${escapeHtml(receipt.clinicPhone)}` : ''}</div>
+  </div>
+  <div class="badge">${
+    copyLabel
+      ? `${isChit ? 'CHIT' : 'RECEIPT'} — ${escapeHtml(copyLabel)}`
+      : isChit
+        ? 'CHANNELING CHIT'
+        : 'PAYMENT RECEIPT'
+  }</div>
+  ${
+    receipt.isDuplicate && !copyLabel
+      ? `<div class="center small bold">DUPLICATE #${receipt.printCount}</div>`
+      : ''
+  }
+
+  <div class="row"><span>Inv: <span class="bold">${escapeHtml(receipt.receiptNumber)}</span></span><span>${escapeHtml(printedTime)}</span></div>
+  <div class="row"><span>Dr: <span class="bold">${escapeHtml(receipt.doctorName)}</span></span></div>
+  <div class="row"><span>Pt: <span class="bold">${escapeHtml(receipt.patientName)}</span></span></div>
+  <div class="row small"><span>ID: ${escapeHtml(receipt.patientCode)}</span><span>${escapeHtml(receipt.patientMobile)}</span></div>
+
+  <div class="queue-bar">
+    <span class="queue-num">QUEUE #${receipt.queueNumber ?? '-'}</span>
+    <div class="small">ETA: ${escapeHtml(etaFormatted)} · ${escapeHtml(receipt.sessionLabel)}</div>
   </div>
 
-  <div class="divider"></div>
-  <div class="center bold">${isChit ? 'PATIENT CHANNELING CHIT' : 'PAYMENT RECEIPT'}</div>
-  ${copyLabel ? `<div class="duplicate">${escapeHtml(copyLabel)}</div>` : ''}
-  ${
-    receipt.isDuplicate
-      ? `<div class="duplicate">*** DUPLICATE COPY (Reprint #${receipt.printCount}) ***</div>`
-      : ''
-  }
-  <div class="divider"></div>
-
-  <div class="row"><span>Receipt No:</span><span class="bold">${escapeHtml(receipt.receiptNumber)}</span></div>
-  <div class="row"><span>Chit Ref:</span><span>${escapeHtml(receipt.channelChitNumber)}</span></div>
-  <div class="row"><span>Date:</span><span>${escapeHtml(dateFormatted)}</span></div>
-  <div class="row"><span>Doctor:</span><span class="bold">${escapeHtml(receipt.doctorName)}</span></div>
-  <div class="row"><span>Session:</span><span>${escapeHtml(receipt.sessionLabel)}</span></div>
-
-  <div class="divider"></div>
-  <div class="row"><span>Patient:</span><span class="bold">${escapeHtml(receipt.patientName)}</span></div>
-  <div class="row"><span>Patient ID:</span><span>${escapeHtml(receipt.patientCode)}</span></div>
-  <div class="row"><span>Mobile:</span><span>${escapeHtml(receipt.patientMobile)}</span></div>
-
-  ${
-    isChit
-      ? `<div class="queue-box">
-          <div class="small bold">QUEUE NUMBER</div>
-          <div class="queue-num">#${receipt.queueNumber ?? '-'}</div>
-          <div class="small">Approx. ETA: ${escapeHtml(etaFormatted)}</div>
-        </div>`
-      : ''
-  }
-
-  <div class="divider"></div>
-  <div class="row"><span>Doctor Fee:</span><span>${escapeHtml(receipt.currency)} ${receipt.doctorFee.toLocaleString()}</span></div>
-  <div class="row"><span>Clinic Charge:</span><span>${escapeHtml(receipt.currency)} ${receipt.clinicServiceFee.toLocaleString()}</span></div>
-  ${
-    receipt.discountAmount > 0
-      ? `<div class="row"><span>Discount:</span><span>-${escapeHtml(receipt.currency)} ${receipt.discountAmount.toLocaleString()}</span></div>`
-      : ''
-  }
-  <div class="divider"></div>
-  <div class="row bold"><span>TOTAL PAYABLE:</span><span>${escapeHtml(receipt.currency)} ${receipt.totalPayable.toLocaleString()}</span></div>
+  <div class="row small">
+    <span>Dr:${receipt.doctorFee.toLocaleString()} + Cln:${receipt.clinicServiceFee.toLocaleString()}${receipt.discountAmount > 0 ? ` -Disc:${receipt.discountAmount.toLocaleString()}` : ''}</span>
+  </div>
+  <div class="row bold">
+    <span>TOTAL: ${escapeHtml(receipt.currency)} ${receipt.totalPayable.toLocaleString()}</span>
+    <span>[${escapeHtml(receipt.paymentStatus)}]</span>
+  </div>
   ${
     balanceDue > 0
-      ? `<div class="row"><span>Paid:</span><span>${escapeHtml(receipt.currency)} ${paidAmount.toLocaleString()}</span></div>
-         <div class="row bold"><span>BALANCE DUE:</span><span>${escapeHtml(receipt.currency)} ${balanceDue.toLocaleString()}</span></div>`
-      : ''
+      ? `<div class="row small bold"><span>Paid: ${paidAmount.toLocaleString()}</span><span>Due: ${escapeHtml(receipt.currency)} ${balanceDue.toLocaleString()}</span></div>`
+      : `<div class="row small"><span>Method: ${escapeHtml(receipt.paymentMethod)}</span></div>`
   }
-  <div class="row"><span>Payment:</span><span>${escapeHtml(receipt.paymentStatus)} (${escapeHtml(receipt.paymentMethod)})</span></div>
 
   ${
     isChit && qrSvg
       ? `<div class="divider"></div>
-         <div class="center small bold">SCAN AT RECEPTION ON ARRIVAL</div>
          <div class="qr">${qrSvg}</div>
          <div class="center small bold">${escapeHtml(receipt.qrToken)}</div>`
       : ''
   }
-
-  <div class="divider"></div>
-  <div class="center small">${escapeHtml(receipt.receiptFooter || '')}</div>
-  <div class="center small" style="margin-top:4px;">Printed: ${escapeHtml(printedAtFormatted)}</div>
   ${
     autoPrintOnLoad
       ? `<script>
@@ -452,6 +453,81 @@ export async function printReceiptDirect(
 
   const html = buildReceiptHtml(receipt, qrSvg, false, copyInfo);
   printHtmlViaHiddenIframe(html);
+  return { mode: 'browser', printerName };
+}
+
+/**
+ * Sends all copies back-to-back for auto-cutter thermal printers (e.g. Customer Copy + Doctor's Copy).
+ * - Via local ESC/POS bridge: combines each copy (each ending with GS V 66 0 auto-cut) into ONE fast raw job
+ *   so the Xprinter prints Copy 1 -> CUT -> immediately prints Copy 2 -> CUT.
+ * - Via browser --kiosk-printing fallback: prints Copy 1 then Copy 2 as separate print jobs so the driver cuts each one.
+ */
+export async function printReceiptBatchAutoCut(
+  receipt: ReceiptPayload,
+  totalCopies: number,
+): Promise<{ mode: 'bridge' | 'browser'; printerName?: string }> {
+  const copies = Math.max(1, totalCopies);
+  if (copies === 1) {
+    return printReceiptDirect(receipt);
+  }
+
+  const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
+  const bridgeUrl = (receipt.printer?.bridgeUrl || 'http://localhost:9100').replace(/\/+$/, '');
+  const printerName = receipt.printer?.name || `Thermal ${paperWidthMm}mm`;
+
+  // Combine all copies into one ESC/POS stream where every copy ends with GS V 66 0 auto-cut
+  const combinedBytes: number[] = [];
+  for (let i = 1; i <= copies; i++) {
+    combinedBytes.push(...buildEscPosBytes(receipt, { copyIndex: i, totalCopies: copies }));
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1500);
+  try {
+    const res = await fetch(`${bridgeUrl}/print`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        printerName,
+        paperWidthMm,
+        connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
+        rawEscPosBase64: encodeBytesBase64(combinedBytes),
+        qrToken: receipt.qrToken,
+        receiptNumber: receipt.receiptNumber,
+        copyIndex: 1,
+        totalCopies: copies,
+      }),
+    });
+    clearTimeout(timeout);
+    if (res.ok) {
+      return { mode: 'bridge', printerName };
+    }
+  } catch {
+    clearTimeout(timeout);
+  }
+
+  // Fallback for browser --kiosk-printing: dispatch separate print jobs sequentially so driver auto-cuts each copy
+  let qrSvg = '';
+  if (receipt.type === 'CHANNELING_CHIT' && receipt.qrToken) {
+    try {
+      qrSvg = await QRCode.toString(receipt.qrToken, {
+        type: 'svg',
+        width: 96,
+        margin: 1,
+      });
+    } catch {
+      qrSvg = '';
+    }
+  }
+
+  for (let i = 1; i <= copies; i++) {
+    const html = buildReceiptHtml(receipt, qrSvg, false, { copyIndex: i, totalCopies: copies });
+    printHtmlViaHiddenIframe(html);
+    if (i < copies) {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+  }
   return { mode: 'browser', printerName };
 }
 

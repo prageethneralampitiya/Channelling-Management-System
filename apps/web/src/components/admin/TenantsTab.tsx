@@ -33,7 +33,7 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
     ownerPassword: '',
     chitPrintCopies: 1,
     receiptPrintCopies: 1,
-    printCopyMode: 'AUTO_DELAY' as 'AUTO_DELAY' | 'WAIT_CONFIRM',
+    printCopyMode: 'AUTO_CUT' as 'AUTO_CUT' | 'AUTO_DELAY' | 'WAIT_CONFIRM',
     printCopyDelaySeconds: 4,
   };
   const [form, setForm] = useState(emptyForm);
@@ -75,7 +75,11 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
       chitPrintCopies: t.featureEntitlement?.chitPrintCopies ?? 1,
       receiptPrintCopies: t.featureEntitlement?.receiptPrintCopies ?? 1,
       printCopyMode:
-        t.featureEntitlement?.printCopyMode === 'WAIT_CONFIRM' ? 'WAIT_CONFIRM' : 'AUTO_DELAY',
+        t.featureEntitlement?.printCopyMode === 'WAIT_CONFIRM'
+          ? 'WAIT_CONFIRM'
+          : t.featureEntitlement?.printCopyMode === 'AUTO_DELAY'
+            ? 'AUTO_DELAY'
+            : 'AUTO_CUT',
       printCopyDelaySeconds: t.featureEntitlement?.printCopyDelaySeconds ?? 4,
     });
     setShowForm(true);
@@ -326,19 +330,20 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700">
-                    Between Copies (Tear Pause)
+                    Between Copies (Cutter / Tear)
                   </label>
                   <select
                     value={form.printCopyMode}
                     onChange={(e) =>
                       setForm({
                         ...form,
-                        printCopyMode: e.target.value as 'AUTO_DELAY' | 'WAIT_CONFIRM',
+                        printCopyMode: e.target.value as 'AUTO_CUT' | 'AUTO_DELAY' | 'WAIT_CONFIRM',
                       })
                     }
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
                   >
-                    <option value="AUTO_DELAY">Auto Delay (Tear Timer)</option>
+                    <option value="AUTO_CUT">Auto-Cut Instant (Both at Once)</option>
+                    <option value="AUTO_DELAY">Auto Delay (Manual Tear Timer)</option>
                     <option value="WAIT_CONFIRM">Wait for Button / Enter Key</option>
                   </select>
                 </div>
@@ -468,7 +473,9 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
                     (
                     {t.featureEntitlement?.printCopyMode === 'WAIT_CONFIRM'
                       ? 'Wait for button/Enter'
-                      : `${t.featureEntitlement?.printCopyDelaySeconds ?? 4}s tear delay`}
+                      : t.featureEntitlement?.printCopyMode === 'AUTO_DELAY'
+                        ? `${t.featureEntitlement?.printCopyDelaySeconds ?? 4}s tear delay`
+                        : 'Auto-Cut instant'}
                     )
                   </span>
                 ) : null}

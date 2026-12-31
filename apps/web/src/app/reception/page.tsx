@@ -36,6 +36,7 @@ import {
   ThermalReceiptModal,
   ReceiptPayload,
   printReceiptDirect,
+  printReceiptBatchAutoCut,
 } from '@/components/ThermalReceiptModal';
 import { PatientDirectoryModal } from '@/components/PatientDirectoryModal';
 import { QrCameraScannerModal } from '@/components/QrCameraScannerModal';
@@ -846,21 +847,37 @@ function ReceptionPortalContent() {
       if (instantPrint) {
         const totalCopies = Math.max(1, payload.printConfig?.copies ?? 1);
         const copyMode =
-          payload.printConfig?.copyMode === 'WAIT_CONFIRM' ? 'WAIT_CONFIRM' : 'AUTO_DELAY';
+          payload.printConfig?.copyMode === 'WAIT_CONFIRM'
+            ? 'WAIT_CONFIRM'
+            : payload.printConfig?.copyMode === 'AUTO_DELAY'
+              ? 'AUTO_DELAY'
+              : 'AUTO_CUT';
         const delaySeconds = Math.max(1, payload.printConfig?.delaySeconds ?? 4);
+        const docLabel = type === 'CHANNELING_CHIT' ? 'Chit' : 'Receipt';
+
+        if (totalCopies > 1 && copyMode === 'AUTO_CUT') {
+          const result = await printReceiptBatchAutoCut(payload, totalCopies);
+          setMessage(
+            result.mode === 'bridge'
+              ? `Printed ${totalCopies} auto-cut copies (Customer + Doctor's Copy) of ${docLabel} (${payload.receiptNumber}).`
+              : `Sent ${totalCopies} separate copies of ${docLabel} (${payload.receiptNumber}) to printer.`,
+          );
+          return;
+        }
 
         const result = await printReceiptDirect(
           payload,
           totalCopies > 1 ? { copyIndex: 1, totalCopies } : undefined,
         );
-        const docLabel = type === 'CHANNELING_CHIT' ? 'Chit' : 'Receipt';
 
         if (totalCopies > 1) {
+          const pausedMode: 'AUTO_DELAY' | 'WAIT_CONFIRM' =
+            copyMode === 'WAIT_CONFIRM' ? 'WAIT_CONFIRM' : 'AUTO_DELAY';
           setMultiCopyJob({
             receipt: payload,
             totalCopies,
             printedCopies: 1,
-            copyMode,
+            copyMode: pausedMode,
             delaySeconds,
             secondsLeft: delaySeconds,
             printingNext: false,

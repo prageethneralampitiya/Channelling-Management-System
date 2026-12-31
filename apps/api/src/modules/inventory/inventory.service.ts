@@ -38,7 +38,7 @@ export class InventoryService {
           allowNegativeStock: false,
           chitPrintCopies: 1,
           receiptPrintCopies: 1,
-          printCopyMode: 'AUTO_DELAY',
+          printCopyMode: 'AUTO_CUT',
           printCopyDelaySeconds: 4,
         },
       }),
@@ -101,7 +101,7 @@ export class InventoryService {
       allowNegativeStock?: boolean;
       chitPrintCopies?: number;
       receiptPrintCopies?: number;
-      printCopyMode?: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+      printCopyMode?: 'AUTO_CUT' | 'AUTO_DELAY' | 'WAIT_CONFIRM';
       printCopyDelaySeconds?: number;
     },
   ) {
@@ -158,7 +158,7 @@ export class InventoryService {
         allowNegativeStock: patch.allowNegativeStock ?? current.allowNegativeStock,
         chitPrintCopies: patch.chitPrintCopies ?? current.chitPrintCopies ?? 1,
         receiptPrintCopies: patch.receiptPrintCopies ?? current.receiptPrintCopies ?? 1,
-        printCopyMode: patch.printCopyMode ?? current.printCopyMode ?? 'AUTO_DELAY',
+        printCopyMode: patch.printCopyMode ?? current.printCopyMode ?? 'AUTO_CUT',
         printCopyDelaySeconds: patch.printCopyDelaySeconds ?? current.printCopyDelaySeconds ?? 4,
         updatedById: actor.userId,
       },

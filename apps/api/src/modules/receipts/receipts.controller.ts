@@ -189,7 +189,11 @@ export class ReceiptsController {
             ? (entitlement?.chitPrintCopies ?? 1)
             : (entitlement?.receiptPrintCopies ?? 1),
         copyMode:
-          entitlement?.printCopyMode === 'WAIT_CONFIRM' ? 'WAIT_CONFIRM' : 'AUTO_DELAY',
+          entitlement?.printCopyMode === 'WAIT_CONFIRM'
+            ? 'WAIT_CONFIRM'
+            : entitlement?.printCopyMode === 'AUTO_DELAY'
+              ? 'AUTO_DELAY'
+              : 'AUTO_CUT',
         delaySeconds: entitlement?.printCopyDelaySeconds ?? 4,
       },
     };

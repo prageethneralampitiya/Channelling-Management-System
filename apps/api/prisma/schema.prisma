@@ -764,7 +764,7 @@ model TenantFeatureEntitlement {
   allowNegativeStock          Boolean  @default(false)
   chitPrintCopies             Int      @default(1)
   receiptPrintCopies          Int      @default(1)
-  printCopyMode               String   @default("AUTO_DELAY") // AUTO_DELAY | WAIT_CONFIRM
+  printCopyMode               String   @default("AUTO_CUT") // AUTO_CUT | AUTO_DELAY | WAIT_CONFIRM
   printCopyDelaySeconds       Int      @default(4)
   updatedById                 String?
   updatedAt                   DateTime @updatedAt
