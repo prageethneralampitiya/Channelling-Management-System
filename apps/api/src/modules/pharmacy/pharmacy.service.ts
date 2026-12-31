@@ -544,4 +544,68 @@ export class PharmacyService {
       })),
     };
   }
+
+  async getPharmacyReports(tenantId: string, branchId?: string) {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const [sales, returns, batches] = await Promise.all([
+      this.prisma.pharmacySale.findMany({
+        where: { tenantId, ...(branchId ? { branchId } : {}) },
+        include: {
+          items: { include: { item: { select: { name: true, strength: true } } } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.pharmacyReturn.findMany({
+        where: { tenantId, ...(branchId ? { branchId } : {}) },
+      }),
+      this.prisma.inventoryBatch.findMany({
+        where: { tenantId, ...(branchId ? { branchId } : {}), availableQty: { gt: 0 } },
+        select: { availableQty: true, unitCost: true, sellingPrice: true },
+      }),
+    ]);
+
+    const todaySales = sales.filter((s) => new Date(s.createdAt) >= today);
+    const grossRevenue = sales.reduce((sum, s) => sum + Number(s.totalAmount), 0);
+    const todayRevenue = todaySales.reduce((sum, s) => sum + Number(s.totalAmount), 0);
+    const totalDiscounts = sales.reduce((sum, s) => sum + Number(s.discountAmount), 0);
+    const totalRefunds = returns.reduce((sum, r) => sum + Number(r.refundAmount), 0);
+    const stockCostValue = batches.reduce(
+      (sum, b) => sum + b.availableQty * Number(b.unitCost),
+      0,
+    );
+    const stockRetailValue = batches.reduce(
+      (sum, b) => sum + b.availableQty * Number(b.sellingPrice),
+      0,
+    );
+
+    const topMap = new Map<string, { name: string; quantity: number; revenue: number }>();
+    for (const s of sales) {
+      for (const it of s.items) {
+        const label = `${it.item.name}${it.item.strength ? ` ${it.item.strength}` : ''}`;
+        const prev = topMap.get(label) || { name: label, quantity: 0, revenue: 0 };
+        prev.quantity += it.quantity;
+        prev.revenue += Number(it.lineTotal);
+        topMap.set(label, prev);
+      }
+    }
+
+    return {
+      currency: 'LKR',
+      totalBills: sales.length,
+      todayBills: todaySales.length,
+      todayRevenue: Number(todayRevenue.toFixed(2)),
+      grossRevenue: Number(grossRevenue.toFixed(2)),
+      totalDiscounts: Number(totalDiscounts.toFixed(2)),
+      totalRefunds: Number(totalRefunds.toFixed(2)),
+      netPharmacyIncome: Number((grossRevenue - totalRefunds).toFixed(2)),
+      returnsCount: returns.length,
+      stockCostValue: Number(stockCostValue.toFixed(2)),
+      stockRetailValue: Number(stockRetailValue.toFixed(2)),
+      topMedicines: Array.from(topMap.values())
+        .sort((a, b) => b.revenue - a.revenue)
+        .slice(0, 10),
+    };
+  }
 }

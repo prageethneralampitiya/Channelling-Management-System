@@ -18,10 +18,13 @@ export class InventoryService {
       update: {},
       create: {
         tenantId,
+        onlineBookingEnabled: true,
+        tvDisplayEnabled: true,
         inventoryEnabled: true,
         pharmacyEnabled: false,
         batchExpiryEnabled: true,
         receptionStockViewEnabled: true,
+        receptionStockUpdateEnabled: false,
         allowNegativeStock: false,
       },
     });
@@ -37,14 +40,35 @@ export class InventoryService {
     return ent;
   }
 
+  async assertCanUpdateStock(tenantId: string, actor: AuthUser) {
+    const ent = await this.assertInventoryEnabled(tenantId);
+    const isAdminOrPharmacist = actor.roles.some((r) =>
+      ([
+        RoleCode.SUPER_ADMIN,
+        RoleCode.CLINIC_OWNER,
+        RoleCode.BRANCH_MANAGER,
+        RoleCode.PHARMACIST,
+      ] as RoleCode[]).includes(r),
+    );
+    if (!isAdminOrPharmacist && !ent.receptionStockUpdateEnabled) {
+      throw new ForbiddenException(
+        'Reception stock updates are disabled. Clinic Owner or Super Admin must enable Reception Stock Update access.',
+      );
+    }
+    return ent;
+  }
+
   async updateEntitlements(
     tenantId: string,
     actor: AuthUser,
     patch: {
+      onlineBookingEnabled?: boolean;
+      tvDisplayEnabled?: boolean;
       inventoryEnabled?: boolean;
       pharmacyEnabled?: boolean;
       batchExpiryEnabled?: boolean;
       receptionStockViewEnabled?: boolean;
+      receptionStockUpdateEnabled?: boolean;
       allowNegativeStock?: boolean;
     },
   ) {
@@ -55,34 +79,45 @@ export class InventoryService {
     // Clinic Owner cannot enable package features that Super Admin has not entitled.
     if (
       !isSuperAdmin &&
-      (patch.inventoryEnabled !== undefined ||
+      (patch.onlineBookingEnabled !== undefined ||
+        patch.tvDisplayEnabled !== undefined ||
+        patch.inventoryEnabled !== undefined ||
         patch.pharmacyEnabled !== undefined ||
         patch.batchExpiryEnabled !== undefined)
     ) {
       throw new ForbiddenException(
-        'Only Platform Super Admin can change subscription module entitlements.',
+        'Only Platform Super Admin can change clinic package facilities.',
       );
     }
 
     let nextInventory = patch.inventoryEnabled ?? current.inventoryEnabled;
     let nextPharmacy = patch.pharmacyEnabled ?? current.pharmacyEnabled;
+    let nextReceptionView = patch.receptionStockViewEnabled ?? current.receptionStockViewEnabled;
+    let nextReceptionUpdate =
+      patch.receptionStockUpdateEnabled ?? current.receptionStockUpdateEnabled;
 
-    // Business rule: Pharmacy depends on Inventory
+    // Business rules: Pharmacy depends on Inventory; Reception update implies view
     if (nextPharmacy && !nextInventory) {
       nextInventory = true;
     }
     if (!nextInventory) {
       nextPharmacy = false;
+      nextReceptionUpdate = false;
+    }
+    if (nextReceptionUpdate && !nextReceptionView) {
+      nextReceptionView = true;
     }
 
     const updated = await this.prisma.tenantFeatureEntitlement.update({
       where: { tenantId },
       data: {
+        onlineBookingEnabled: patch.onlineBookingEnabled ?? current.onlineBookingEnabled,
+        tvDisplayEnabled: patch.tvDisplayEnabled ?? current.tvDisplayEnabled,
         inventoryEnabled: nextInventory,
         pharmacyEnabled: nextPharmacy,
         batchExpiryEnabled: patch.batchExpiryEnabled ?? current.batchExpiryEnabled,
-        receptionStockViewEnabled:
-          patch.receptionStockViewEnabled ?? current.receptionStockViewEnabled,
+        receptionStockViewEnabled: nextReceptionView,
+        receptionStockUpdateEnabled: nextReceptionUpdate,
         allowNegativeStock: patch.allowNegativeStock ?? current.allowNegativeStock,
         updatedById: actor.userId,
       },
@@ -533,6 +568,7 @@ export class InventoryService {
     return {
       inventoryEnabled: true,
       receptionStockViewEnabled: ent.receptionStockViewEnabled,
+      receptionStockUpdateEnabled: ent.receptionStockUpdateEnabled,
       pharmacyEnabled: ent.pharmacyEnabled,
       totalItems: items.length,
       lowStockCount: lowStockItems.length,

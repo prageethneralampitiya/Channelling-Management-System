@@ -164,7 +164,13 @@ export class PharmacyController {
     private readonly prisma: PrismaService,
   ) {}
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.DOCTOR)
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.PHARMACIST,
+    RoleCode.DOCTOR,
+  )
   @Get('prescriptions')
   async listPrescriptions(
     @CurrentUser() user: AuthUser,
@@ -184,28 +190,35 @@ export class PharmacyController {
     return this.pharmacyService.createPrescription(tenantId, user.userId, dto);
   }
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.PHARMACIST)
   @Get('sales')
   async listSales(@CurrentUser() user: AuthUser, @Query('branchId') branchId?: string) {
     const tenantId = await resolveTenantId(user, this.prisma);
     return this.pharmacyService.listSales(tenantId, branchId);
   }
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.PHARMACIST)
+  @Get('reports')
+  async getReports(@CurrentUser() user: AuthUser, @Query('branchId') branchId?: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    return this.pharmacyService.getPharmacyReports(tenantId, branchId);
+  }
+
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.PHARMACIST)
   @Post('dispense')
   async dispense(@CurrentUser() user: AuthUser, @Body() dto: DispenseDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
     return this.pharmacyService.dispense(tenantId, user.userId, dto);
   }
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.PHARMACIST)
   @Post('returns')
   async processReturn(@CurrentUser() user: AuthUser, @Body() dto: ReturnMedicineDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
     return this.pharmacyService.processReturn(tenantId, user.userId, dto);
   }
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.PHARMACIST)
   @Post('sales/:id/receipt')
   async issueReceipt(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const tenantId = await resolveTenantId(user, this.prisma);

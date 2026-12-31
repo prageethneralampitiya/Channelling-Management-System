@@ -23,7 +23,7 @@ export function StaffUsersTab({ user, tenantKey }: Props) {
   const isSuperAdmin = (user?.roles || []).includes('SUPER_ADMIN');
   const isOwner = (user?.roles || []).includes('CLINIC_OWNER') || isSuperAdmin;
   const assignableRoles = isSuperAdmin
-    ? ['SUPER_ADMIN', ...ALL_ROLES]
+    ? ['SUPER_ADMIN', ...ALL_ROLES, 'PHARMACIST']
     : isOwner
       ? ALL_ROLES
       : ALL_ROLES.filter((r) => r !== 'CLINIC_OWNER');

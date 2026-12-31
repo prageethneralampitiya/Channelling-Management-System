@@ -20,6 +20,7 @@ enum RoleCode {
   RECEPTIONIST
   CASHIER
   DOCTOR
+  PHARMACIST
   ACCOUNTANT
   PATIENT
 }
@@ -751,16 +752,19 @@ enum StockMovementType {
 }
 
 model TenantFeatureEntitlement {
-  id                        String   @id @default(cuid())
-  tenantId                  String   @unique
-  inventoryEnabled          Boolean  @default(true)
-  pharmacyEnabled           Boolean  @default(false)
-  batchExpiryEnabled        Boolean  @default(true)
-  receptionStockViewEnabled Boolean  @default(true)
-  allowNegativeStock        Boolean  @default(false)
-  updatedById               String?
-  updatedAt                 DateTime @updatedAt
-  createdAt                 DateTime @default(now())
+  id                          String   @id @default(cuid())
+  tenantId                    String   @unique
+  onlineBookingEnabled        Boolean  @default(true)
+  tvDisplayEnabled            Boolean  @default(true)
+  inventoryEnabled            Boolean  @default(true)
+  pharmacyEnabled             Boolean  @default(false)
+  batchExpiryEnabled          Boolean  @default(true)
+  receptionStockViewEnabled   Boolean  @default(true)
+  receptionStockUpdateEnabled Boolean  @default(false)
+  allowNegativeStock          Boolean  @default(false)
+  updatedById                 String?
+  updatedAt                   DateTime @updatedAt
+  createdAt                   DateTime @default(now())
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }

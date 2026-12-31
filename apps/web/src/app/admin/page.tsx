@@ -75,13 +75,13 @@ const NAV_ITEMS: NavItem[] = [
     id: 'inventory',
     label: 'Inventory & Stock',
     icon: Package,
-    roles: ['SUPER_ADMIN', 'CLINIC_OWNER'],
+    roles: ['SUPER_ADMIN', 'CLINIC_OWNER', 'PHARMACIST', 'RECEPTIONIST'],
   },
   {
     id: 'pharmacy',
-    label: 'Pharmacy Dispensing',
+    label: 'Pharmacy Billing & Reports',
     icon: Pill,
-    roles: ['SUPER_ADMIN', 'CLINIC_OWNER'],
+    roles: ['SUPER_ADMIN', 'CLINIC_OWNER', 'PHARMACIST'],
   },
   {
     id: 'finances',
@@ -115,12 +115,16 @@ function AdminPortalContent() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [tenants, setTenants] = useState<any[]>([]);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
+  const [entitlements, setEntitlements] = useState<any>(null);
 
   useEffect(() => {
     const stored = getStoredUser();
     setUser(stored);
     const savedTenant = getActiveTenantId();
     if (savedTenant) setSelectedTenantId(savedTenant);
+    if ((stored?.roles || []).includes('PHARMACIST')) {
+      setActiveTab('pharmacy');
+    }
   }, []);
 
   const roles: string[] = user?.roles || [];
@@ -146,12 +150,32 @@ function AdminPortalContent() {
     }
   }, [isSuperAdmin]);
 
+  useEffect(() => {
+    apiFetch('/inventory/entitlements')
+      .then(setEntitlements)
+      .catch(() => setEntitlements(null));
+  }, [selectedTenantId]);
+
   const visibleNav = useMemo(() => {
     return NAV_ITEMS.filter((item) => {
-      if (!item.roles) return true;
-      return roles.some((r) => item.roles!.includes(r));
+      if (item.roles && !roles.some((r) => item.roles!.includes(r))) {
+        return false;
+      }
+      if (!isSuperAdmin && entitlements) {
+        if (item.id === 'pharmacy' && !entitlements.pharmacyEnabled) return false;
+        if (
+          item.id === 'inventory' &&
+          roles.includes('RECEPTIONIST') &&
+          !roles.includes('CLINIC_OWNER') &&
+          !entitlements.receptionStockViewEnabled &&
+          !entitlements.receptionStockUpdateEnabled
+        ) {
+          return false;
+        }
+      }
+      return true;
     });
-  }, [roles]);
+  }, [roles, isSuperAdmin, entitlements]);
 
   function handleSelectTenant(tenantId: string) {
     setActiveTenantId(tenantId);
@@ -341,7 +365,7 @@ function AdminPortalContent() {
 
 export default function AdminPortalPage() {
   return (
-    <AuthGuard allowedRoles={['SUPER_ADMIN', 'CLINIC_OWNER', 'RECEPTIONIST', 'DOCTOR']}>
+    <AuthGuard allowedRoles={['SUPER_ADMIN', 'CLINIC_OWNER', 'RECEPTIONIST', 'DOCTOR', 'PHARMACIST']}>
       <AdminPortalContent />
     </AuthGuard>
   );

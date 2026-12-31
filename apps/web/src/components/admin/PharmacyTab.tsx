@@ -27,6 +27,7 @@ export function PharmacyTab({ tenantKey }: Props) {
   const [items, setItems] = useState<any[]>([]);
   const [prescriptions, setPrescriptions] = useState<any[]>([]);
   const [sales, setSales] = useState<any[]>([]);
+  const [report, setReport] = useState<any>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -68,14 +69,16 @@ export function PharmacyTab({ tenantKey }: Props) {
       if (!branchId && bId) setBranchId(bId);
 
       if (ent.inventoryEnabled && ent.pharmacyEnabled) {
-        const [itemList, rxList, saleList] = await Promise.all([
+        const [itemList, rxList, saleList, reportData] = await Promise.all([
           apiFetch<any[]>(`/inventory/items${bId ? `?branchId=${bId}` : ''}`),
           apiFetch<any[]>('/pharmacy/prescriptions?status=PENDING'),
           apiFetch<any[]>(`/pharmacy/sales${bId ? `?branchId=${bId}` : ''}`),
+          apiFetch(`/pharmacy/reports${bId ? `?branchId=${bId}` : ''}`),
         ]);
         setItems(itemList);
         setPrescriptions(rxList);
         setSales(saleList);
+        setReport(reportData);
       }
     } catch (err: any) {
       setError(err.message || 'Failed to load pharmacy');
@@ -217,6 +220,59 @@ export function PharmacyTab({ tenantKey }: Props) {
         <div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-medium text-teal-900">
           {success}
         </div>
+      )}
+
+      {/* Pharmacy Reports & Printable Summary */}
+      {report && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Pharmacy Sales &amp; Stock Report</h2>
+              <p className="text-xs text-slate-500">
+                Real-time pharmacy revenue, returns, and stock valuation
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Printer className="h-3.5 w-3.5" /> Print Pharmacy Report
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] text-slate-500">Today&apos;s Revenue ({report.todayBills} bills)</div>
+              <div className="mt-1 text-lg font-bold text-teal-700">
+                LKR {Number(report.todayRevenue || 0).toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] text-slate-500">Net Pharmacy Income ({report.totalBills} bills)</div>
+              <div className="mt-1 text-lg font-bold text-slate-900">
+                LKR {Number(report.netPharmacyIncome || 0).toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] text-slate-500">Returns / Refunds ({report.returnsCount})</div>
+              <div className="mt-1 text-lg font-bold text-rose-700">
+                LKR {Number(report.totalRefunds || 0).toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] text-slate-500">Stock Cost Value</div>
+              <div className="mt-1 text-lg font-bold text-slate-800">
+                LKR {Number(report.stockCostValue || 0).toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] text-slate-500">Stock Retail Value</div>
+              <div className="mt-1 text-lg font-bold text-indigo-700">
+                LKR {Number(report.stockRetailValue || 0).toLocaleString()}
+              </div>
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Pending Prescriptions from Doctors */}

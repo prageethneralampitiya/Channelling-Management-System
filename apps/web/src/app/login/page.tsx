@@ -26,7 +26,11 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
 
   function redirectByRole(roles: string[]) {
-    if (roles.includes('SUPER_ADMIN') || roles.includes('CLINIC_OWNER')) {
+    if (
+      roles.includes('SUPER_ADMIN') ||
+      roles.includes('CLINIC_OWNER') ||
+      roles.includes('PHARMACIST')
+    ) {
       router.push('/admin');
     } else if (roles.includes('DOCTOR')) {
       router.push('/doctor');

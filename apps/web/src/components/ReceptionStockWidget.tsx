@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { AlertTriangle, Package } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
@@ -22,9 +23,20 @@ export function ReceptionStockWidget() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Package className="h-4 w-4 text-teal-600" />
-          <h2 className="text-sm font-bold text-slate-900">Reception Stock Overview (Read-Only)</h2>
+          <h2 className="text-sm font-bold text-slate-900">
+            Reception Stock Overview{' '}
+            {alerts.receptionStockUpdateEnabled ? '(View & Update Enabled)' : '(Read-Only)'}
+          </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {alerts.receptionStockUpdateEnabled && (
+            <Link
+              href="/admin"
+              className="rounded-lg bg-teal-600 px-2.5 py-1 font-semibold text-white hover:bg-teal-700"
+            >
+              Manage / Update Stock →
+            </Link>
+          )}
           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
             Items: {alerts.totalItems}
           </span>

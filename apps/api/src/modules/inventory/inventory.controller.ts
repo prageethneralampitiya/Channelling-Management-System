@@ -29,6 +29,14 @@ import { resolveTenantId } from '../../common/utils/tenant-scope';
 class UpdateEntitlementsDto {
   @IsOptional()
   @IsBoolean()
+  onlineBookingEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  tvDisplayEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   inventoryEnabled?: boolean;
 
   @IsOptional()
@@ -42,6 +50,10 @@ class UpdateEntitlementsDto {
   @IsOptional()
   @IsBoolean()
   receptionStockViewEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  receptionStockUpdateEnabled?: boolean;
 
   @IsOptional()
   @IsBoolean()
@@ -206,6 +218,7 @@ export class InventoryController {
     RoleCode.CLINIC_OWNER,
     RoleCode.BRANCH_MANAGER,
     RoleCode.RECEPTIONIST,
+    RoleCode.PHARMACIST,
     RoleCode.DOCTOR,
   )
   @Get('alerts')
@@ -219,6 +232,7 @@ export class InventoryController {
     RoleCode.CLINIC_OWNER,
     RoleCode.BRANCH_MANAGER,
     RoleCode.RECEPTIONIST,
+    RoleCode.PHARMACIST,
     RoleCode.DOCTOR,
   )
   @Get('items')
@@ -231,28 +245,55 @@ export class InventoryController {
     return this.inventoryService.listItems(tenantId, branchId, q);
   }
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.PHARMACIST,
+    RoleCode.RECEPTIONIST,
+  )
   @Post('items')
   async createItem(@CurrentUser() user: AuthUser, @Body() dto: CreateItemDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
+    await this.inventoryService.assertCanUpdateStock(tenantId, user);
     return this.inventoryService.createItem(tenantId, user.userId, dto);
   }
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.PHARMACIST,
+    RoleCode.RECEPTIONIST,
+  )
   @Post('receive')
   async receiveStock(@CurrentUser() user: AuthUser, @Body() dto: ReceiveStockDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
+    await this.inventoryService.assertCanUpdateStock(tenantId, user);
     return this.inventoryService.receiveStock(tenantId, user.userId, dto);
   }
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.PHARMACIST,
+    RoleCode.RECEPTIONIST,
+  )
   @Post('adjust')
   async adjustStock(@CurrentUser() user: AuthUser, @Body() dto: AdjustStockDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
+    await this.inventoryService.assertCanUpdateStock(tenantId, user);
     return this.inventoryService.adjustStock(tenantId, user.userId, dto);
   }
 
-  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.PHARMACIST,
+    RoleCode.RECEPTIONIST,
+  )
   @Get('movements')
   async listMovements(
     @CurrentUser() user: AuthUser,

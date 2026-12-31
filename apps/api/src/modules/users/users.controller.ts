@@ -145,6 +145,21 @@ export class UsersController {
     if (dto.roleCode === RoleCode.SUPER_ADMIN && !isSuperAdmin) {
       throw new ForbiddenException('Only Super Admin can create Super Admin users');
     }
+    if (dto.roleCode === RoleCode.PHARMACIST) {
+      if (!isSuperAdmin) {
+        throw new ForbiddenException(
+          'Pharmacist is an optional module role — only Platform Super Admin can add Pharmacist accounts',
+        );
+      }
+      const ent = await this.prisma.tenantFeatureEntitlement.findUnique({
+        where: { tenantId },
+      });
+      if (!ent?.pharmacyEnabled) {
+        throw new BadRequestException(
+          'Enable the Pharmacy module for this clinic first before adding a Pharmacist account',
+        );
+      }
+    }
     if (dto.roleCode === RoleCode.CLINIC_OWNER && !isSuperAdmin && !isOwner) {
       throw new ForbiddenException('Branch Managers cannot create Clinic Owner users');
     }
@@ -164,8 +179,21 @@ export class UsersController {
       throw new BadRequestException(`Email ${normalizedEmail} is already in use`);
     }
 
-    const role = await this.prisma.role.findUnique({ where: { code: dto.roleCode } });
-    if (!role) throw new BadRequestException(`Role ${dto.roleCode} not found`);
+    const role = await this.prisma.role.upsert({
+      where: { code: dto.roleCode },
+      update: {},
+      create: {
+        code: dto.roleCode,
+        name:
+          dto.roleCode === RoleCode.PHARMACIST
+            ? 'Pharmacist'
+            : dto.roleCode.replace(/_/g, ' '),
+        description:
+          dto.roleCode === RoleCode.PHARMACIST
+            ? 'Pharmacy billing, dispensing, receipts, and pharmacy reports'
+            : undefined,
+      },
+    });
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
 

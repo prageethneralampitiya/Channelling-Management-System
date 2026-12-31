@@ -21,8 +21,12 @@ interface Props {
 export function InventoryTab({ user, tenantKey }: Props) {
   const roles: string[] = user?.roles || [];
   const isSuperAdmin = roles.includes('SUPER_ADMIN');
+  const isOwnerOrSuper = isSuperAdmin || roles.includes('CLINIC_OWNER');
+  const isPharmacist = roles.includes('PHARMACIST');
 
   const [entitlements, setEntitlements] = useState<any>(null);
+  const canUpdateStock =
+    isOwnerOrSuper || isPharmacist || Boolean(entitlements?.receptionStockUpdateEnabled);
   const [branches, setBranches] = useState<any[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [items, setItems] = useState<any[]>([]);
@@ -294,7 +298,7 @@ export function InventoryTab({ user, tenantKey }: Props) {
               ))}
             </select>
           )}
-          {entitlements?.inventoryEnabled && (
+          {entitlements?.inventoryEnabled && canUpdateStock && (
             <>
               <button
                 type="button"
@@ -364,37 +368,55 @@ export function InventoryTab({ user, tenantKey }: Props) {
           <div className="grid gap-3 sm:grid-cols-2">
             {[
               {
+                key: 'onlineBookingEnabled',
+                label: 'Online Customer Booking Portal (Super Admin)',
+                desc: 'Allow patients to view sessions and book online via public portal',
+                superOnly: true,
+              },
+              {
+                key: 'tvDisplayEnabled',
+                label: 'Waiting Room TV Display (Super Admin)',
+                desc: 'Enable live queue TV display screen for clinic waiting rooms',
+                superOnly: true,
+              },
+              {
                 key: 'inventoryEnabled',
-                label: 'Inventory Module (Package)',
+                label: 'Inventory & Stock Tracking (Super Admin)',
                 desc: 'Catalogue, batches, stock ledger, low-stock & expiry alerts',
                 superOnly: true,
               },
               {
                 key: 'pharmacyEnabled',
-                label: 'Pharmacy Dispensing Module (Package)',
-                desc: 'Prescriptions, patient dispensing & 80mm pharmacy receipts (requires Inventory)',
+                label: 'Pharmacy Billing & Pharmacist Role (Super Admin)',
+                desc: 'Optional module: prescriptions, FEFO dispensing, 80mm pharmacy receipts & reports (requires Inventory)',
                 superOnly: true,
               },
               {
                 key: 'batchExpiryEnabled',
-                label: 'Batch & Expiry FEFO Tracking (Package)',
+                label: 'Batch & Expiry FEFO Tracking (Super Admin)',
                 desc: 'Track batches, expiry alerts, and block expired dispensing',
                 superOnly: true,
               },
               {
                 key: 'receptionStockViewEnabled',
-                label: 'Reception Read-Only Stock Widget (Owner)',
-                desc: 'Show low-stock and out-of-stock alerts on Reception Desk',
+                label: 'Reception Stock View Access (Owner / Super Admin)',
+                desc: 'Allow receptionists to view stock quantities and low-stock alerts',
+                superOnly: false,
+              },
+              {
+                key: 'receptionStockUpdateEnabled',
+                label: 'Reception Stock Update Access (Owner / Super Admin)',
+                desc: 'Allow receptionists to add items, receive stock, and post stock adjustments',
                 superOnly: false,
               },
               {
                 key: 'allowNegativeStock',
-                label: 'Allow Negative Stock Override (Owner)',
+                label: 'Allow Negative Stock Override (Owner / Super Admin)',
                 desc: 'Default OFF — blocks deductions beyond available batch balance',
                 superOnly: false,
               },
             ].map((item) => {
-              const disabled = item.superOnly && !isSuperAdmin;
+              const disabled = item.superOnly ? !isSuperAdmin : !isOwnerOrSuper;
               const checked = Boolean(entitlements[item.key]);
               return (
                 <label
