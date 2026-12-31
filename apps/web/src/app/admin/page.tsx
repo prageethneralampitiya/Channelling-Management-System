@@ -113,9 +113,20 @@ const NAV_ITEMS: NavItem[] = [
 function AdminPortalContent() {
   const [user, setUser] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [visitedTabs, setVisitedTabs] = useState<Set<TabId>>(() => new Set(['overview']));
   const [tenants, setTenants] = useState<any[]>([]);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [entitlements, setEntitlements] = useState<any>(null);
+
+  function selectTab(tab: TabId) {
+    setActiveTab(tab);
+    setVisitedTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+  }
 
   useEffect(() => {
     const stored = getStoredUser();
@@ -123,7 +134,7 @@ function AdminPortalContent() {
     const savedTenant = getActiveTenantId();
     if (savedTenant) setSelectedTenantId(savedTenant);
     if ((stored?.roles || []).includes('PHARMACIST')) {
-      setActiveTab('pharmacy');
+      selectTab('pharmacy');
     }
   }, []);
 
@@ -212,7 +223,7 @@ function AdminPortalContent() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => selectTab(item.id)}
                 className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
                   active
                     ? 'bg-teal-600 text-white shadow-sm'
@@ -326,7 +337,7 @@ function AdminPortalContent() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => selectTab(item.id)}
               className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold ${
                 activeTab === item.id
                   ? 'bg-teal-600 text-white'
@@ -339,24 +350,70 @@ function AdminPortalContent() {
         </div>
 
         <main className="flex-1 p-5 lg:p-6">
-          {activeTab === 'overview' && <AdminOverviewTab user={user} tenantKey={tenantKey} />}
-          {activeTab === 'tenants' && isSuperAdmin && (
-            <TenantsTab
-              activeTenantId={selectedTenantId}
-              onSelectTenant={handleSelectTenant}
-              onTenantsChanged={refreshTenants}
-            />
+          {visitedTabs.has('overview') && (
+            <div className={activeTab === 'overview' ? '' : 'hidden'}>
+              <AdminOverviewTab user={user} tenantKey={tenantKey} />
+            </div>
           )}
-          {activeTab === 'branches' && <BranchesTab user={user} tenantKey={tenantKey} />}
-          {activeTab === 'users' && <StaffUsersTab user={user} tenantKey={tenantKey} />}
-          {activeTab === 'doctors' && <DoctorsSchedulesTab tenantKey={tenantKey} />}
-          {activeTab === 'inventory' && <InventoryTab user={user} tenantKey={tenantKey} />}
-          {activeTab === 'pharmacy' && <PharmacyTab tenantKey={tenantKey} />}
-          {activeTab === 'finances' && <FinancesTab user={user} tenantKey={tenantKey} />}
-          {activeTab === 'settlements' && <SettlementsTab user={user} tenantKey={tenantKey} />}
-          {activeTab === 'closing' && <DailyClosingTab tenantKey={tenantKey} />}
-          {activeTab === 'settings' && <SettingsAuditTab mode="settings" tenantKey={tenantKey} />}
-          {activeTab === 'audit' && <SettingsAuditTab mode="audit" tenantKey={tenantKey} />}
+          {isSuperAdmin && visitedTabs.has('tenants') && (
+            <div className={activeTab === 'tenants' ? '' : 'hidden'}>
+              <TenantsTab
+                activeTenantId={selectedTenantId}
+                onSelectTenant={handleSelectTenant}
+                onTenantsChanged={refreshTenants}
+              />
+            </div>
+          )}
+          {visitedTabs.has('branches') && (
+            <div className={activeTab === 'branches' ? '' : 'hidden'}>
+              <BranchesTab user={user} tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('users') && (
+            <div className={activeTab === 'users' ? '' : 'hidden'}>
+              <StaffUsersTab user={user} tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('doctors') && (
+            <div className={activeTab === 'doctors' ? '' : 'hidden'}>
+              <DoctorsSchedulesTab tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('inventory') && (
+            <div className={activeTab === 'inventory' ? '' : 'hidden'}>
+              <InventoryTab user={user} tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('pharmacy') && (
+            <div className={activeTab === 'pharmacy' ? '' : 'hidden'}>
+              <PharmacyTab tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('finances') && (
+            <div className={activeTab === 'finances' ? '' : 'hidden'}>
+              <FinancesTab user={user} tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('settlements') && (
+            <div className={activeTab === 'settlements' ? '' : 'hidden'}>
+              <SettlementsTab user={user} tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('closing') && (
+            <div className={activeTab === 'closing' ? '' : 'hidden'}>
+              <DailyClosingTab tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('settings') && (
+            <div className={activeTab === 'settings' ? '' : 'hidden'}>
+              <SettingsAuditTab mode="settings" tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('audit') && (
+            <div className={activeTab === 'audit' ? '' : 'hidden'}>
+              <SettingsAuditTab mode="audit" tenantKey={tenantKey} />
+            </div>
+          )}
         </main>
       </div>
     </div>

@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "regions": ["syd1"],
   "installCommand": "cd ../.. && npm install --include=dev",
   "buildCommand": "cd ../.. && npm run prisma:generate && npm run prisma:push && npm run build:shared && npm run build:api",
   "functions": {

@@ -7,6 +7,9 @@ import { AuthUser } from '../../common/decorators/current-user.decorator';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
+  private readonly userCache = new Map<string, { user: AuthUser; expiresAt: number }>();
+  private static readonly CACHE_TTL_MS = 60_000;
+
   constructor(
     private readonly prisma: PrismaService,
     configService: ConfigService,
@@ -20,6 +23,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: { sub: string }): Promise<AuthUser> {
+    const now = Date.now();
+    const cached = this.userCache.get(payload.sub);
+    if (cached && cached.expiresAt > now) {
+      return cached.user;
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       include: {
@@ -39,6 +48,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
 
     if (!user || !user.isActive) {
+      this.userCache.delete(payload.sub);
       throw new UnauthorizedException('User account is inactive or not found');
     }
 
@@ -49,7 +59,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       }
     }
 
-    return {
+    const authUser: AuthUser = {
       userId: user.id,
       tenantId: user.tenantId,
       email: user.email,
@@ -62,6 +72,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       doctorId: user.doctorProfile?.id ?? null,
       twoFaEnabled: user.twoFaEnabled,
     };
+
+    if (this.userCache.size > 500) {
+      this.userCache.clear();
+    }
+    this.userCache.set(payload.sub, {
+      user: authUser,
+      expiresAt: now + JwtStrategy.CACHE_TTL_MS,
+    });
+
+    return authUser;
   }
 }
 

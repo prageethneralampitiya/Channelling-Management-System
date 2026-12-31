@@ -10,9 +10,18 @@ import { AuthUser } from '../../common/decorators/current-user.decorator';
 
 @Injectable()
 export class InventoryService {
+  private readonly entitlementCache = new Map<string, { data: any; expiresAt: number }>();
+  private static readonly ENTITLEMENT_TTL_MS = 60_000;
+
   constructor(private readonly prisma: PrismaService) {}
 
   async getOrCreateEntitlement(tenantId: string) {
+    const now = Date.now();
+    const cached = this.entitlementCache.get(tenantId);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+
     const [ent, tenant] = await Promise.all([
       this.prisma.tenantFeatureEntitlement.upsert({
         where: { tenantId },
@@ -35,10 +44,15 @@ export class InventoryService {
       }),
     ]);
 
-    return {
+    const result = {
       ...ent,
       planCode: tenant?.planCode || 'SINGLE_CLINIC',
     };
+    this.entitlementCache.set(tenantId, {
+      data: result,
+      expiresAt: now + InventoryService.ENTITLEMENT_TTL_MS,
+    });
+    return result;
   }
 
   async assertInventoryEnabled(tenantId: string) {
@@ -154,6 +168,7 @@ export class InventoryService {
       },
     });
 
+    this.entitlementCache.delete(tenantId);
     return updated;
   }
 
