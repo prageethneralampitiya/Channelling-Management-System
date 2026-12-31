@@ -11,15 +11,18 @@ interface Props {
 
 export function BranchesTab({ user, tenantKey }: Props) {
   const [branches, setBranches] = useState<any[]>([]);
+  const [planCode, setPlanCode] = useState<string>('SINGLE_CLINIC');
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  const canCreate = (user?.roles || []).some((r: string) =>
-    ['SUPER_ADMIN', 'CLINIC_OWNER'].includes(r),
-  );
+  const isSuperAdmin = (user?.roles || []).includes('SUPER_ADMIN');
+  const isOwner = (user?.roles || []).includes('CLINIC_OWNER');
+  const isSingleClinicLocked =
+    !isSuperAdmin && planCode === 'SINGLE_CLINIC' && branches.length >= 1;
+  const canCreate = (isSuperAdmin || isOwner) && !isSingleClinicLocked;
 
   const emptyForm = {
     name: '',
@@ -36,8 +39,12 @@ export function BranchesTab({ user, tenantKey }: Props) {
 
   async function loadBranches() {
     try {
-      const list = await apiFetch<any[]>('/branches');
+      const [list, ent] = await Promise.all([
+        apiFetch<any[]>('/branches'),
+        apiFetch<any>('/inventory/entitlements').catch(() => null),
+      ]);
       setBranches(list);
+      if (ent?.planCode) setPlanCode(ent.planCode);
     } catch (err: any) {
       setError(err.message || 'Failed to load branches');
     }
@@ -130,7 +137,7 @@ export function BranchesTab({ user, tenantKey }: Props) {
             Manage branch locations, default service charges, and thermal receipt headers/footers.
           </p>
         </div>
-        {canCreate && (
+        {canCreate ? (
           <button
             type="button"
             onClick={openCreate}
@@ -138,7 +145,11 @@ export function BranchesTab({ user, tenantKey }: Props) {
           >
             <Plus className="h-4 w-4" /> Add Branch
           </button>
-        )}
+        ) : isSingleClinicLocked ? (
+          <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">
+            Single Clinic Plan — Contact Platform Support to add branches
+          </span>
+        ) : null}
       </div>
 
       {error && (

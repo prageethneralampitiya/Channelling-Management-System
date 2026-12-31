@@ -13,21 +13,32 @@ export class InventoryService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getOrCreateEntitlement(tenantId: string) {
-    return this.prisma.tenantFeatureEntitlement.upsert({
-      where: { tenantId },
-      update: {},
-      create: {
-        tenantId,
-        onlineBookingEnabled: true,
-        tvDisplayEnabled: true,
-        inventoryEnabled: true,
-        pharmacyEnabled: false,
-        batchExpiryEnabled: true,
-        receptionStockViewEnabled: true,
-        receptionStockUpdateEnabled: false,
-        allowNegativeStock: false,
-      },
-    });
+    const [ent, tenant] = await Promise.all([
+      this.prisma.tenantFeatureEntitlement.upsert({
+        where: { tenantId },
+        update: {},
+        create: {
+          tenantId,
+          onlineBookingEnabled: true,
+          tvDisplayEnabled: true,
+          inventoryEnabled: true,
+          pharmacyEnabled: false,
+          batchExpiryEnabled: true,
+          receptionStockViewEnabled: true,
+          receptionStockUpdateEnabled: false,
+          allowNegativeStock: false,
+        },
+      }),
+      this.prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { planCode: true },
+      }),
+    ]);
+
+    return {
+      ...ent,
+      planCode: tenant?.planCode || 'SINGLE_CLINIC',
+    };
   }
 
   async assertInventoryEnabled(tenantId: string) {

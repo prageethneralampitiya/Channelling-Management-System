@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -115,6 +116,24 @@ export class BranchesController {
   @Post()
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateBranchDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
+    const isSuperAdmin = user.roles.includes(RoleCode.SUPER_ADMIN);
+
+    if (!isSuperAdmin) {
+      const [tenant, branchCount] = await Promise.all([
+        this.prisma.tenant.findUnique({
+          where: { id: tenantId },
+          select: { planCode: true },
+        }),
+        this.prisma.branch.count({ where: { tenantId } }),
+      ]);
+
+      if ((tenant?.planCode || 'SINGLE_CLINIC') === 'SINGLE_CLINIC' && branchCount >= 1) {
+        throw new ForbiddenException(
+          'Your clinic is on a Single Clinic plan. Contact Platform Support (Super Admin) to upgrade to Multi-Branch.',
+        );
+      }
+    }
+
     const code = dto.code.trim().toUpperCase();
     const existing = await this.prisma.branch.findFirst({
       where: { tenantId, code },
