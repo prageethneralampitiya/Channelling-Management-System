@@ -11,6 +11,17 @@ export interface ReceiptPrinterConfig {
   connectionType: string;
 }
 
+export interface ReceiptPrintConfig {
+  copies: number;
+  copyMode: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+  delaySeconds: number;
+}
+
+export interface ReceiptCopyInfo {
+  copyIndex: number;
+  totalCopies: number;
+}
+
 export interface ReceiptPayload {
   receiptNumber: string;
   type: 'CHANNELING_CHIT' | 'PAYMENT_RECEIPT';
@@ -43,6 +54,7 @@ export interface ReceiptPayload {
   paymentStatus: string;
   paymentMethod: string;
   printer?: ReceiptPrinterConfig | null;
+  printConfig?: ReceiptPrintConfig;
 }
 
 interface Props {
@@ -59,7 +71,18 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function buildEscPosBase64(receipt: ReceiptPayload): string {
+function getCopyBannerLabel(copyInfo?: ReceiptCopyInfo): string {
+  if (!copyInfo || copyInfo.totalCopies <= 1) return '';
+  if (copyInfo.copyIndex === 1) {
+    return `COPY 1 OF ${copyInfo.totalCopies} — PATIENT / CLINIC COPY`;
+  }
+  if (copyInfo.copyIndex === 2) {
+    return `COPY 2 OF ${copyInfo.totalCopies} — DOCTOR / OFFICE COPY`;
+  }
+  return `COPY ${copyInfo.copyIndex} OF ${copyInfo.totalCopies} — OFFICE COPY`;
+}
+
+function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): string {
   const bytes: number[] = [];
   const pushText = (text: string) => {
     for (let i = 0; i < text.length; i++) {
@@ -76,6 +99,7 @@ function buildEscPosBase64(receipt: ReceiptPayload): string {
   const isChit = receipt.type === 'CHANNELING_CHIT';
   const width = receipt.printer?.paperWidthMm === 58 ? 32 : 42;
   const sep = '-'.repeat(width);
+  const copyLabel = getCopyBannerLabel(copyInfo);
 
   bytes.push(0x1b, 0x40); // ESC @ init
   align(1);
@@ -87,6 +111,7 @@ function buildEscPosBase64(receipt: ReceiptPayload): string {
   line(sep);
   bold(true);
   line(isChit ? 'PATIENT CHANNELING CHIT' : 'PAYMENT RECEIPT');
+  if (copyLabel) line(copyLabel);
   if (receipt.isDuplicate) line(`*** DUPLICATE COPY #${receipt.printCount} ***`);
   bold(false);
   line(sep);
@@ -137,8 +162,10 @@ function buildReceiptHtml(
   receipt: ReceiptPayload,
   qrSvg: string,
   autoPrintOnLoad: boolean,
+  copyInfo?: ReceiptCopyInfo,
 ): string {
   const isChit = receipt.type === 'CHANNELING_CHIT';
+  const copyLabel = getCopyBannerLabel(copyInfo);
   const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
   const balanceDue = receipt.balanceDue ?? 0;
   const paidAmount = receipt.paidAmount ?? 0;
@@ -202,6 +229,7 @@ function buildReceiptHtml(
 
   <div class="divider"></div>
   <div class="center bold">${isChit ? 'PATIENT CHANNELING CHIT' : 'PAYMENT RECEIPT'}</div>
+  ${copyLabel ? `<div class="duplicate">${escapeHtml(copyLabel)}</div>` : ''}
   ${
     receipt.isDuplicate
       ? `<div class="duplicate">*** DUPLICATE COPY (Reprint #${receipt.printCount}) ***</div>`
@@ -332,6 +360,7 @@ function printHtmlViaHiddenIframe(html: string): void {
  */
 export async function printReceiptDirect(
   receipt: ReceiptPayload,
+  copyInfo?: ReceiptCopyInfo,
 ): Promise<{ mode: 'bridge' | 'browser'; printerName?: string }> {
   const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
   const bridgeUrl = (receipt.printer?.bridgeUrl || 'http://localhost:9100').replace(/\/+$/, '');
@@ -349,9 +378,11 @@ export async function printReceiptDirect(
         printerName,
         paperWidthMm,
         connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
-        rawEscPosBase64: buildEscPosBase64(receipt),
+        rawEscPosBase64: buildEscPosBase64(receipt, copyInfo),
         qrToken: receipt.qrToken,
         receiptNumber: receipt.receiptNumber,
+        copyIndex: copyInfo?.copyIndex ?? 1,
+        totalCopies: copyInfo?.totalCopies ?? 1,
       }),
     });
     clearTimeout(timeout);
@@ -376,7 +407,7 @@ export async function printReceiptDirect(
     }
   }
 
-  const html = buildReceiptHtml(receipt, qrSvg, false);
+  const html = buildReceiptHtml(receipt, qrSvg, false, copyInfo);
   printHtmlViaHiddenIframe(html);
   return { mode: 'browser', printerName };
 }

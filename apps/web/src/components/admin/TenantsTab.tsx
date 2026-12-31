@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Globe, Pencil, Plus, X } from 'lucide-react';
+import { Globe, Pencil, Plus, Printer, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
 interface Props {
@@ -31,6 +31,10 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
     ownerFullName: '',
     ownerEmail: '',
     ownerPassword: '',
+    chitPrintCopies: 1,
+    receiptPrintCopies: 1,
+    printCopyMode: 'AUTO_DELAY' as 'AUTO_DELAY' | 'WAIT_CONFIRM',
+    printCopyDelaySeconds: 4,
   };
   const [form, setForm] = useState(emptyForm);
 
@@ -68,6 +72,11 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
       timezone: t.timezone || 'Asia/Colombo',
       planCode: t.planCode || 'SINGLE_CLINIC',
       isActive: Boolean(t.isActive),
+      chitPrintCopies: t.featureEntitlement?.chitPrintCopies ?? 1,
+      receiptPrintCopies: t.featureEntitlement?.receiptPrintCopies ?? 1,
+      printCopyMode:
+        t.featureEntitlement?.printCopyMode === 'WAIT_CONFIRM' ? 'WAIT_CONFIRM' : 'AUTO_DELAY',
+      printCopyDelaySeconds: t.featureEntitlement?.printCopyDelaySeconds ?? 4,
     });
     setShowForm(true);
     setError('');
@@ -92,6 +101,10 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
             timezone: form.timezone,
             planCode: form.planCode,
             isActive: form.isActive,
+            chitPrintCopies: Number(form.chitPrintCopies) || 1,
+            receiptPrintCopies: Number(form.receiptPrintCopies) || 1,
+            printCopyMode: form.printCopyMode,
+            printCopyDelaySeconds: Number(form.printCopyDelaySeconds) || 4,
           }),
         });
         setSuccess(`Clinic "${form.name}" updated.`);
@@ -110,6 +123,10 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
             ownerFullName: form.ownerFullName || undefined,
             ownerEmail: form.ownerEmail || undefined,
             ownerPassword: form.ownerPassword || undefined,
+            chitPrintCopies: Number(form.chitPrintCopies) || 1,
+            receiptPrintCopies: Number(form.receiptPrintCopies) || 1,
+            printCopyMode: form.printCopyMode,
+            printCopyDelaySeconds: Number(form.printCopyDelaySeconds) || 4,
           }),
         });
         setSuccess(`Clinic "${form.name}" created with default Main Branch.`);
@@ -259,6 +276,91 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
               </label>
             )}
 
+            {/* Thermal Print Copies & Tear Pause Settings (Super Admin Only) */}
+            <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-teal-100 bg-teal-50/50 p-3.5 space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-teal-900">
+                <Printer className="h-4 w-4 text-teal-700" />
+                Thermal Print Copies &amp; Paper Tear Settings
+              </div>
+              <p className="text-[11px] text-slate-600">
+                Configure how many copies print each time reception clicks Chit or Receipt (e.g. 2
+                copies: Clinic/Patient + Doctor), and how to pause between copies so staff can tear
+                the paper cleanly.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Chit Copies per Print
+                  </label>
+                  <select
+                    value={form.chitPrintCopies}
+                    onChange={(e) =>
+                      setForm({ ...form, chitPrintCopies: Number(e.target.value) })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                  >
+                    <option value={1}>1 copy (Single)</option>
+                    <option value={2}>2 copies (Clinic + Doctor)</option>
+                    <option value={3}>3 copies</option>
+                    <option value={4}>4 copies</option>
+                    <option value={5}>5 copies</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Receipt Copies per Print
+                  </label>
+                  <select
+                    value={form.receiptPrintCopies}
+                    onChange={(e) =>
+                      setForm({ ...form, receiptPrintCopies: Number(e.target.value) })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                  >
+                    <option value={1}>1 copy (Single)</option>
+                    <option value={2}>2 copies (Patient + Office)</option>
+                    <option value={3}>3 copies</option>
+                    <option value={4}>4 copies</option>
+                    <option value={5}>5 copies</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Between Copies (Tear Pause)
+                  </label>
+                  <select
+                    value={form.printCopyMode}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        printCopyMode: e.target.value as 'AUTO_DELAY' | 'WAIT_CONFIRM',
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                  >
+                    <option value="AUTO_DELAY">Auto Delay (Tear Timer)</option>
+                    <option value="WAIT_CONFIRM">Wait for Button / Enter Key</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Delay Seconds
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    disabled={form.printCopyMode !== 'AUTO_DELAY'}
+                    value={form.printCopyDelaySeconds}
+                    onChange={(e) =>
+                      setForm({ ...form, printCopyDelaySeconds: Number(e.target.value) || 4 })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs disabled:bg-slate-100 disabled:text-slate-400"
+                  />
+                </div>
+              </div>
+            </div>
+
             {!editingId && (
               <>
                 <div className="sm:col-span-2 lg:col-span-3 border-t border-slate-100 pt-3 text-xs font-semibold text-slate-700">
@@ -352,6 +454,24 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
                 <span>Doctors: {t._count?.doctors ?? 0}</span>
                 <span>Users: {t._count?.users ?? 0}</span>
                 <span>Bookings: {t._count?.appointments ?? 0}</span>
+              </div>
+
+              <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1 text-[11px] text-slate-600">
+                <Printer className="h-3 w-3 text-teal-600" />
+                <span>
+                  Chits: <strong>{t.featureEntitlement?.chitPrintCopies ?? 1}x</strong> · Receipts:{' '}
+                  <strong>{t.featureEntitlement?.receiptPrintCopies ?? 1}x</strong>
+                </span>
+                {(t.featureEntitlement?.chitPrintCopies ?? 1) > 1 ||
+                (t.featureEntitlement?.receiptPrintCopies ?? 1) > 1 ? (
+                  <span className="text-teal-700">
+                    (
+                    {t.featureEntitlement?.printCopyMode === 'WAIT_CONFIRM'
+                      ? 'Wait for button/Enter'
+                      : `${t.featureEntitlement?.printCopyDelaySeconds ?? 4}s tear delay`}
+                    )
+                  </span>
+                ) : null}
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2">

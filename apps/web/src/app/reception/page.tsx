@@ -41,6 +41,16 @@ import { PatientDirectoryModal } from '@/components/PatientDirectoryModal';
 import { QrCameraScannerModal } from '@/components/QrCameraScannerModal';
 import { AuthGuard } from '@/components/AuthGuard';
 
+interface MultiCopyPrintJob {
+  receipt: ReceiptPayload;
+  totalCopies: number;
+  printedCopies: number;
+  copyMode: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+  delaySeconds: number;
+  secondsLeft: number;
+  printingNext: boolean;
+}
+
 const RECEPTION_ALLOWED_ROLES = ['CLINIC_OWNER', 'RECEPTIONIST'];
 
 type SlotKey = 'morning' | 'noon' | 'evening';
@@ -184,6 +194,8 @@ function ReceptionPortalContent() {
   const [customTimeErrors, setCustomTimeErrors] = useState<Record<string, string>>({});
   const [busySlotKey, setBusySlotKey] = useState<string | null>(null);
   const [instantPrint, setInstantPrint] = useState(true);
+  const [multiCopyJob, setMultiCopyJob] = useState<MultiCopyPrintJob | null>(null);
+  const multiCopyTriggerRef = useRef<() => void>(() => {});
 
   // Load persisted default session times & instant print preference from localStorage
   useEffect(() => {
@@ -746,22 +758,125 @@ function ReceptionPortalContent() {
 
   // ---- Queue Actions & Receipts ----
 
+  async function triggerNextMultiCopy(job: MultiCopyPrintJob) {
+    if (job.printingNext) return;
+    const nextCopyIndex = job.printedCopies + 1;
+    setMultiCopyJob((prev) => (prev ? { ...prev, printingNext: true } : null));
+    try {
+      const result = await printReceiptDirect(job.receipt, {
+        copyIndex: nextCopyIndex,
+        totalCopies: job.totalCopies,
+      });
+      const docLabel = job.receipt.type === 'CHANNELING_CHIT' ? 'Chit' : 'Receipt';
+      if (nextCopyIndex >= job.totalCopies) {
+        setMultiCopyJob(null);
+        setMessage(
+          result.mode === 'bridge'
+            ? `Printed all ${job.totalCopies} copies of ${docLabel} (${job.receipt.receiptNumber}).`
+            : `Sent copy ${nextCopyIndex} of ${job.totalCopies} (${job.receipt.receiptNumber}) to printer.`,
+        );
+      } else {
+        setMultiCopyJob({
+          ...job,
+          printedCopies: nextCopyIndex,
+          secondsLeft: job.delaySeconds,
+          printingNext: false,
+        });
+      }
+    } catch (err: any) {
+      setMultiCopyJob(null);
+      setError(err.message || 'Failed to print next copy');
+    }
+  }
+
+  useEffect(() => {
+    multiCopyTriggerRef.current = () => {
+      if (multiCopyJob && !multiCopyJob.printingNext) {
+        void triggerNextMultiCopy(multiCopyJob);
+      }
+    };
+  }, [multiCopyJob]);
+
+  // Countdown timer for AUTO_DELAY multi-copy mode
+  useEffect(() => {
+    if (!multiCopyJob || multiCopyJob.copyMode !== 'AUTO_DELAY' || multiCopyJob.printingNext) {
+      return;
+    }
+    if (multiCopyJob.secondsLeft <= 0) {
+      void triggerNextMultiCopy(multiCopyJob);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setMultiCopyJob((prev) =>
+        prev && !prev.printingNext
+          ? { ...prev, secondsLeft: Math.max(0, prev.secondsLeft - 1) }
+          : prev,
+      );
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [multiCopyJob]);
+
+  // Keyboard shortcuts (Enter / Space to print next copy, Escape to skip remaining)
+  useEffect(() => {
+    if (!multiCopyJob) return;
+    function onKeyDown(e: KeyboardEvent) {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        multiCopyTriggerRef.current();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        setMultiCopyJob(null);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [Boolean(multiCopyJob)]);
+
   async function openReceipt(appointmentId: string, type: 'CHANNELING_CHIT' | 'PAYMENT_RECEIPT') {
     setPrintingId(`${appointmentId}:${type}`);
     setError('');
+    setMultiCopyJob(null);
     try {
       const payload = await apiFetch<ReceiptPayload>('/receipts/issue', {
         method: 'POST',
         body: JSON.stringify({ appointmentId, type }),
       });
       if (instantPrint) {
-        const result = await printReceiptDirect(payload);
-        const docLabel = type === 'CHANNELING_CHIT' ? 'Chit' : 'Receipt';
-        setMessage(
-          result.mode === 'bridge'
-            ? `Printed ${docLabel} (${payload.receiptNumber}) on ${result.printerName || 'Thermal Printer'}.`
-            : `Sent ${docLabel} (${payload.receiptNumber}) directly to printer.`,
+        const totalCopies = Math.max(1, payload.printConfig?.copies ?? 1);
+        const copyMode =
+          payload.printConfig?.copyMode === 'WAIT_CONFIRM' ? 'WAIT_CONFIRM' : 'AUTO_DELAY';
+        const delaySeconds = Math.max(1, payload.printConfig?.delaySeconds ?? 4);
+
+        const result = await printReceiptDirect(
+          payload,
+          totalCopies > 1 ? { copyIndex: 1, totalCopies } : undefined,
         );
+        const docLabel = type === 'CHANNELING_CHIT' ? 'Chit' : 'Receipt';
+
+        if (totalCopies > 1) {
+          setMultiCopyJob({
+            receipt: payload,
+            totalCopies,
+            printedCopies: 1,
+            copyMode,
+            delaySeconds,
+            secondsLeft: delaySeconds,
+            printingNext: false,
+          });
+          setMessage(
+            copyMode === 'WAIT_CONFIRM'
+              ? `Printed ${docLabel} Copy 1 of ${totalCopies} (${payload.receiptNumber}) — Tear paper, then press Enter or click Print Copy 2.`
+              : `Printed ${docLabel} Copy 1 of ${totalCopies} (${payload.receiptNumber}) — Tear paper cleanly, Copy 2 prints in ${delaySeconds}s.`,
+          );
+        } else {
+          setMessage(
+            result.mode === 'bridge'
+              ? `Printed ${docLabel} (${payload.receiptNumber}) on ${result.printerName || 'Thermal Printer'}.`
+              : `Sent ${docLabel} (${payload.receiptNumber}) directly to printer.`,
+          );
+        }
       } else {
         setActiveReceipt(payload);
       }
@@ -2284,6 +2399,60 @@ function ReceptionPortalContent() {
             )}
           </div>
         </main>
+      )}
+
+      {/* ===== MULTI-COPY PAPER TEAR & NEXT-COPY BAR ===== */}
+      {multiCopyJob && (
+        <div className="fixed bottom-4 left-1/2 z-50 w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 rounded-2xl border-2 border-[#2f7f73] bg-white p-4 shadow-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#1d5c53]">
+                <Printer className="h-4 w-4 shrink-0" />
+                <span>
+                  Copy {multiCopyJob.printedCopies} of {multiCopyJob.totalCopies} Printed — Tear Off
+                  Paper Cleanly
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-[#475569]">
+                {multiCopyJob.copyMode === 'WAIT_CONFIRM' ? (
+                  <>
+                    Tear off copy {multiCopyJob.printedCopies}, then click{' '}
+                    <strong>
+                      Print Copy {multiCopyJob.printedCopies + 1}
+                    </strong>{' '}
+                    or press <strong>Enter / Space</strong>.
+                  </>
+                ) : (
+                  <>
+                    Printing Copy {multiCopyJob.printedCopies + 1} of {multiCopyJob.totalCopies}{' '}
+                    automatically in{' '}
+                    <strong className="text-[#111827]">{multiCopyJob.secondsLeft}s</strong>…
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={multiCopyJob.printingNext}
+                onClick={() => void triggerNextMultiCopy(multiCopyJob)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2f7f73] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#25685e] disabled:opacity-50"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                {multiCopyJob.printingNext
+                  ? 'Printing...'
+                  : `Print Copy ${multiCopyJob.printedCopies + 1} Now`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMultiCopyJob(null)}
+                className="rounded-lg border border-[#e2e8f0] px-2.5 py-2 text-xs font-semibold text-[#475569] hover:bg-[#f8fafc]"
+              >
+                Skip
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ===== MODALS ===== */}

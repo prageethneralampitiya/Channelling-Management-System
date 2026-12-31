@@ -85,16 +85,27 @@ export class ReceiptsController {
           ? 'PARTIALLY_PAID'
           : latestPayment?.status ?? 'PENDING';
 
-    const printer = await this.prisma.printerSetting.findFirst({
-      where: { tenantId, branchId: appointment.branchId },
-      orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],
-      select: {
-        name: true,
-        paperWidthMm: true,
-        bridgeUrl: true,
-        connectionType: true,
-      },
-    });
+    const [printer, entitlement] = await Promise.all([
+      this.prisma.printerSetting.findFirst({
+        where: { tenantId, branchId: appointment.branchId },
+        orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],
+        select: {
+          name: true,
+          paperWidthMm: true,
+          bridgeUrl: true,
+          connectionType: true,
+        },
+      }),
+      this.prisma.tenantFeatureEntitlement.findUnique({
+        where: { tenantId },
+        select: {
+          chitPrintCopies: true,
+          receiptPrintCopies: true,
+          printCopyMode: true,
+          printCopyDelaySeconds: true,
+        },
+      }),
+    ]);
 
     // Check if a receipt of this type already exists for this appointment -> increment printCount (DUPLICATE)
     const existing = await this.prisma.receipt.findFirst({
@@ -172,6 +183,15 @@ export class ReceiptsController {
       paymentStatus: derivedPaymentStatus,
       paymentMethod: latestPayment?.method ?? 'PAY_AT_RECEPTION',
       printer,
+      printConfig: {
+        copies:
+          dto.type === ReceiptType.CHANNELING_CHIT
+            ? (entitlement?.chitPrintCopies ?? 1)
+            : (entitlement?.receiptPrintCopies ?? 1),
+        copyMode:
+          entitlement?.printCopyMode === 'WAIT_CONFIRM' ? 'WAIT_CONFIRM' : 'AUTO_DELAY',
+        delaySeconds: entitlement?.printCopyDelaySeconds ?? 4,
+      },
     };
   }
 }

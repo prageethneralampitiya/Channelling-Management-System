@@ -11,10 +11,12 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   Min,
 } from 'class-validator';
 import { ItemKind, RoleCode, StockMovementType } from '@prisma/client';
@@ -58,6 +60,28 @@ class UpdateEntitlementsDto {
   @IsOptional()
   @IsBoolean()
   allowNegativeStock?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  chitPrintCopies?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  receiptPrintCopies?: number;
+
+  @IsOptional()
+  @IsIn(['AUTO_DELAY', 'WAIT_CONFIRM'])
+  printCopyMode?: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  printCopyDelaySeconds?: number;
 }
 
 class CreateItemDto {

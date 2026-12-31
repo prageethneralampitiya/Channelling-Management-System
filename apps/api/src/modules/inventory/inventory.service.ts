@@ -36,6 +36,10 @@ export class InventoryService {
           receptionStockViewEnabled: true,
           receptionStockUpdateEnabled: false,
           allowNegativeStock: false,
+          chitPrintCopies: 1,
+          receiptPrintCopies: 1,
+          printCopyMode: 'AUTO_DELAY',
+          printCopyDelaySeconds: 4,
         },
       }),
       this.prisma.tenant.findUnique({
@@ -95,23 +99,31 @@ export class InventoryService {
       receptionStockViewEnabled?: boolean;
       receptionStockUpdateEnabled?: boolean;
       allowNegativeStock?: boolean;
+      chitPrintCopies?: number;
+      receiptPrintCopies?: number;
+      printCopyMode?: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+      printCopyDelaySeconds?: number;
     },
   ) {
     const isSuperAdmin = actor.roles.includes(RoleCode.SUPER_ADMIN);
     const current = await this.getOrCreateEntitlement(tenantId);
 
     // Level 1 (Super Admin) vs Level 2 (Clinic Owner) enforcement:
-    // Clinic Owner cannot enable package features that Super Admin has not entitled.
+    // Clinic Owner cannot enable package features or change Super Admin print copy rules.
     if (
       !isSuperAdmin &&
       (patch.onlineBookingEnabled !== undefined ||
         patch.tvDisplayEnabled !== undefined ||
         patch.inventoryEnabled !== undefined ||
         patch.pharmacyEnabled !== undefined ||
-        patch.batchExpiryEnabled !== undefined)
+        patch.batchExpiryEnabled !== undefined ||
+        patch.chitPrintCopies !== undefined ||
+        patch.receiptPrintCopies !== undefined ||
+        patch.printCopyMode !== undefined ||
+        patch.printCopyDelaySeconds !== undefined)
     ) {
       throw new ForbiddenException(
-        'Only Platform Super Admin can change clinic package facilities.',
+        'Only Platform Super Admin can change clinic package facilities and multi-copy print rules.',
       );
     }
 
@@ -144,6 +156,10 @@ export class InventoryService {
         receptionStockViewEnabled: nextReceptionView,
         receptionStockUpdateEnabled: nextReceptionUpdate,
         allowNegativeStock: patch.allowNegativeStock ?? current.allowNegativeStock,
+        chitPrintCopies: patch.chitPrintCopies ?? current.chitPrintCopies ?? 1,
+        receiptPrintCopies: patch.receiptPrintCopies ?? current.receiptPrintCopies ?? 1,
+        printCopyMode: patch.printCopyMode ?? current.printCopyMode ?? 'AUTO_DELAY',
+        printCopyDelaySeconds: patch.printCopyDelaySeconds ?? current.printCopyDelaySeconds ?? 4,
         updatedById: actor.userId,
       },
     });

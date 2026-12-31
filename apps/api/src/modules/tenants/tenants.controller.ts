@@ -9,7 +9,17 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { IsBoolean, IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsEmail,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  MinLength,
+} from 'class-validator';
 import { RoleCode } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -62,6 +72,28 @@ class CreateTenantDto {
   @IsString()
   @MinLength(6)
   ownerPassword?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  chitPrintCopies?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  receiptPrintCopies?: number;
+
+  @IsOptional()
+  @IsIn(['AUTO_DELAY', 'WAIT_CONFIRM'])
+  printCopyMode?: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  printCopyDelaySeconds?: number;
 }
 
 class UpdateTenantDto {
@@ -96,6 +128,28 @@ class UpdateTenantDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  chitPrintCopies?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  receiptPrintCopies?: number;
+
+  @IsOptional()
+  @IsIn(['AUTO_DELAY', 'WAIT_CONFIRM'])
+  printCopyMode?: 'AUTO_DELAY' | 'WAIT_CONFIRM';
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  printCopyDelaySeconds?: number;
 }
 
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -108,6 +162,14 @@ export class TenantsController {
   findAll() {
     return this.prisma.tenant.findMany({
       include: {
+        featureEntitlement: {
+          select: {
+            chitPrintCopies: true,
+            receiptPrintCopies: true,
+            printCopyMode: true,
+            printCopyDelaySeconds: true,
+          },
+        },
         _count: {
           select: {
             branches: true,
@@ -203,6 +265,17 @@ export class TenantsController {
         }
       }
 
+      await tx.tenantFeatureEntitlement.create({
+        data: {
+          tenantId: tenant.id,
+          chitPrintCopies: dto.chitPrintCopies ?? 1,
+          receiptPrintCopies: dto.receiptPrintCopies ?? 1,
+          printCopyMode: dto.printCopyMode ?? 'AUTO_DELAY',
+          printCopyDelaySeconds: dto.printCopyDelaySeconds ?? 4,
+          updatedById: user.userId,
+        },
+      });
+
       await tx.auditLog.create({
         data: {
           tenantId: tenant.id,
@@ -218,6 +291,14 @@ export class TenantsController {
       return tx.tenant.findUnique({
         where: { id: tenant.id },
         include: {
+          featureEntitlement: {
+            select: {
+              chitPrintCopies: true,
+              receiptPrintCopies: true,
+              printCopyMode: true,
+              printCopyDelaySeconds: true,
+            },
+          },
           _count: {
             select: { branches: true, users: true, doctors: true, appointments: true },
           },
@@ -236,6 +317,36 @@ export class TenantsController {
     if (!existing) throw new NotFoundException('Tenant not found');
 
     return this.prisma.$transaction(async (tx) => {
+      if (
+        dto.chitPrintCopies !== undefined ||
+        dto.receiptPrintCopies !== undefined ||
+        dto.printCopyMode !== undefined ||
+        dto.printCopyDelaySeconds !== undefined
+      ) {
+        await tx.tenantFeatureEntitlement.upsert({
+          where: { tenantId: id },
+          create: {
+            tenantId: id,
+            chitPrintCopies: dto.chitPrintCopies ?? 1,
+            receiptPrintCopies: dto.receiptPrintCopies ?? 1,
+            printCopyMode: dto.printCopyMode ?? 'AUTO_DELAY',
+            printCopyDelaySeconds: dto.printCopyDelaySeconds ?? 4,
+            updatedById: user.userId,
+          },
+          update: {
+            ...(dto.chitPrintCopies !== undefined ? { chitPrintCopies: dto.chitPrintCopies } : {}),
+            ...(dto.receiptPrintCopies !== undefined
+              ? { receiptPrintCopies: dto.receiptPrintCopies }
+              : {}),
+            ...(dto.printCopyMode !== undefined ? { printCopyMode: dto.printCopyMode } : {}),
+            ...(dto.printCopyDelaySeconds !== undefined
+              ? { printCopyDelaySeconds: dto.printCopyDelaySeconds }
+              : {}),
+            updatedById: user.userId,
+          },
+        });
+      }
+
       const updated = await tx.tenant.update({
         where: { id },
         data: {
@@ -249,6 +360,14 @@ export class TenantsController {
           isActive: dto.isActive ?? existing.isActive,
         },
         include: {
+          featureEntitlement: {
+            select: {
+              chitPrintCopies: true,
+              receiptPrintCopies: true,
+              printCopyMode: true,
+              printCopyDelaySeconds: true,
+            },
+          },
           _count: {
             select: { branches: true, users: true, doctors: true, appointments: true },
           },
