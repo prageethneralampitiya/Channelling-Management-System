@@ -138,11 +138,15 @@ function ReceptionPortalContent() {
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'CARD' | 'BANK_TRANSFER'>('CASH');
   const [patientLookup, setPatientLookup] = useState('');
   const [patientMatches, setPatientMatches] = useState<any[]>([]);
+  const [searchingPatients, setSearchingPatients] = useState(false);
+  const [searchDoneQuery, setSearchDoneQuery] = useState('');
   const [selectedPatient, setSelectedPatient] = useState<any | null>(null);
   const [patientName, setPatientName] = useState('');
   const [patientMobile, setPatientMobile] = useState('');
   const [discountAmount, setDiscountAmount] = useState('');
   const [bookingNotes, setBookingNotes] = useState('');
+  const patientNameInputRef = useRef<HTMLInputElement | null>(null);
+  const patientMobileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Queue collection & modals
   const [collectMethod, setCollectMethod] = useState<'CASH' | 'CARD' | 'BANK_TRANSFER'>('CASH');
@@ -273,17 +277,105 @@ function ReceptionPortalContent() {
   }, []);
 
   useEffect(() => {
-    if (!patientLookup.trim() || selectedPatient) {
+    const trimmed = patientLookup.trim();
+    if (!trimmed || selectedPatient) {
       setPatientMatches([]);
+      setSearchingPatients(false);
+      setSearchDoneQuery('');
       return;
     }
+    let cancelled = false;
+    setSearchingPatients(true);
     const timer = setTimeout(() => {
-      apiFetch<any[]>(`/patients?q=${encodeURIComponent(patientLookup.trim())}`)
-        .then(setPatientMatches)
-        .catch(() => setPatientMatches([]));
+      apiFetch<any[]>(`/patients?q=${encodeURIComponent(trimmed)}`)
+        .then((res) => {
+          if (cancelled) return;
+          setPatientMatches(res);
+          setSearchDoneQuery(trimmed);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setPatientMatches([]);
+          setSearchDoneQuery(trimmed);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingPatients(false);
+        });
     }, 200);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [patientLookup, selectedPatient]);
+
+  function isMobileLikeQuery(q: string) {
+    const digits = q.replace(/\D/g, '');
+    return /^[\d\s+\-()]+$/.test(q) && digits.length >= 3;
+  }
+
+  function promoteLookupToNewPatient(rawQuery: string) {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) return;
+    setSelectedPatient(null);
+    setPatientLookup('');
+    setPatientMatches([]);
+    setSearchDoneQuery('');
+    if (isMobileLikeQuery(trimmed)) {
+      setPatientMobile(trimmed);
+      setPatientName('');
+      requestAnimationFrame(() => {
+        patientNameInputRef.current?.focus();
+      });
+    } else {
+      setPatientName(trimmed);
+      requestAnimationFrame(() => {
+        patientMobileInputRef.current?.focus();
+      });
+    }
+  }
+
+  async function handlePatientSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const trimmed = patientLookup.trim();
+    if (!trimmed) return;
+
+    let matches = patientMatches;
+    if (searchDoneQuery !== trimmed) {
+      setSearchingPatients(true);
+      try {
+        matches = await apiFetch<any[]>(`/patients?q=${encodeURIComponent(trimmed)}`);
+        setPatientMatches(matches);
+        setSearchDoneQuery(trimmed);
+      } catch {
+        matches = [];
+        setPatientMatches([]);
+        setSearchDoneQuery(trimmed);
+      } finally {
+        setSearchingPatients(false);
+      }
+    }
+
+    if (matches.length === 0) {
+      promoteLookupToNewPatient(trimmed);
+      return;
+    }
+
+    const normalizedDigits = trimmed.replace(/\D/g, '');
+    const exactMobile =
+      normalizedDigits.length >= 7
+        ? matches.find((p) => (p.mobile || '').replace(/\D/g, '') === normalizedDigits)
+        : null;
+    const chosen = exactMobile || (matches.length === 1 ? matches[0] : null);
+    if (chosen) {
+      setSelectedPatient(chosen);
+      setPatientName(chosen.fullName);
+      setPatientMobile(chosen.mobile);
+      setPatientMatches([]);
+      setPatientLookup('');
+      setSearchDoneQuery('');
+    }
+  }
 
   useEffect(() => {
     if (!selectedSessionId) return;
@@ -1199,7 +1291,8 @@ function ReceptionPortalContent() {
                         <input
                           value={patientLookup}
                           onChange={(e) => setPatientLookup(e.target.value)}
-                          placeholder="Search returning: name, mobile, PAT-…"
+                          onKeyDown={handlePatientSearchKeyDown}
+                          placeholder="Search mobile / name (Enter to add new)"
                           className="w-full rounded-lg border border-[#cbd5e1] py-1.5 pl-8 pr-2.5 text-xs focus:border-[#2f7f73] focus:outline-none"
                         />
                       </div>
@@ -1214,6 +1307,8 @@ function ReceptionPortalContent() {
                                 setPatientName(p.fullName);
                                 setPatientMobile(p.mobile);
                                 setPatientMatches([]);
+                                setPatientLookup('');
+                                setSearchDoneQuery('');
                               }}
                               className="flex w-full items-center justify-between border-b border-slate-100 px-2.5 py-2 text-left text-xs last:border-b-0 hover:bg-[#eefaf7]"
                             >
@@ -1227,6 +1322,33 @@ function ReceptionPortalContent() {
                           ))}
                         </div>
                       )}
+                      {patientLookup.trim().length > 0 &&
+                        !searchingPatients &&
+                        searchDoneQuery === patientLookup.trim() &&
+                        patientMatches.length === 0 && (
+                          <div className="absolute z-20 mt-1 w-full rounded-lg border border-[#9fd3c9] bg-[#eefaf7] p-2 shadow-lg">
+                            <p className="text-[11px] text-[#475569]">
+                              No patient found for{' '}
+                              <span className="font-semibold text-[#111827]">
+                                &ldquo;{patientLookup.trim()}&rdquo;
+                              </span>
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => promoteLookupToNewPatient(patientLookup)}
+                              className="mt-1.5 flex w-full items-center justify-between rounded-md bg-[#2f7f73] px-2.5 py-1.5 text-left text-[11px] font-semibold text-white hover:bg-[#25685e]"
+                            >
+                              <span>
+                                {isMobileLikeQuery(patientLookup.trim())
+                                  ? 'Use mobile & enter patient name'
+                                  : 'Register as new patient'}
+                              </span>
+                              <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px]">
+                                Enter ↵
+                              </span>
+                            </button>
+                          </div>
+                        )}
                     </>
                   )}
                 </div>
@@ -1239,11 +1361,12 @@ function ReceptionPortalContent() {
                         Patient full name
                       </label>
                       <input
+                        ref={patientNameInputRef}
                         required
                         value={patientName}
                         onChange={(e) => setPatientName(e.target.value)}
                         placeholder="e.g. Nimal Perera"
-                        className="mt-0.5 w-full rounded-lg border border-[#cbd5e1] px-2.5 py-1.5 text-xs focus:border-[#2f7f73] focus:outline-none"
+                        className="mt-0.5 w-full rounded-lg border border-[#cbd5e1] px-2.5 py-1.5 text-xs focus:border-[#2f7f73] focus:outline-none focus:ring-2 focus:ring-[#2f7f73]/20"
                       />
                     </div>
                     <div>
@@ -1251,11 +1374,12 @@ function ReceptionPortalContent() {
                         Mobile number
                       </label>
                       <input
+                        ref={patientMobileInputRef}
                         required
                         value={patientMobile}
                         onChange={(e) => setPatientMobile(e.target.value)}
                         placeholder="07X XXX XXXX"
-                        className="mt-0.5 w-full rounded-lg border border-[#cbd5e1] px-2.5 py-1.5 text-xs focus:border-[#2f7f73] focus:outline-none"
+                        className="mt-0.5 w-full rounded-lg border border-[#cbd5e1] px-2.5 py-1.5 text-xs focus:border-[#2f7f73] focus:outline-none focus:ring-2 focus:ring-[#2f7f73]/20"
                       />
                     </div>
                   </div>
