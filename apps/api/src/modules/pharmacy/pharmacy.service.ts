@@ -161,15 +161,17 @@ export class PharmacyService {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    return this.prisma.$transaction(async (tx) => {
-      const allocations: {
-        itemId: string;
-        batchId: string;
-        quantity: number;
-        unitPrice: number;
-        lineTotal: number;
-        unitCost: number;
-      }[] = [];
+    return this.prisma.$transaction(
+      async (tx) => {
+        const allocations: {
+          itemId: string;
+          batchId: string;
+          quantity: number;
+          balanceAfter: number;
+          unitPrice: number;
+          lineTotal: number;
+          unitCost: number;
+        }[] = [];
 
       for (const reqItem of dto.items) {
         if (reqItem.quantity <= 0) {
@@ -223,6 +225,7 @@ export class PharmacyService {
             itemId: item.id,
             batchId: batch.id,
             quantity: takeQty,
+            balanceAfter: batch.availableQty - takeQty,
             unitPrice,
             lineTotal: Number((unitPrice * takeQty).toFixed(2)),
             unitCost: Number(batch.unitCost),
@@ -283,24 +286,23 @@ export class PharmacyService {
         },
       });
 
-      // Record immutable stock ledger movements for every batch dispensed
-      for (const a of allocations) {
-        const refreshed = await tx.inventoryBatch.findUniqueOrThrow({ where: { id: a.batchId } });
-        await tx.stockMovement.create({
-          data: {
+      // Record immutable stock ledger movements in a single batched insert
+      if (allocations.length > 0) {
+        await tx.stockMovement.createMany({
+          data: allocations.map((a) => ({
             tenantId,
             branchId: branch.id,
             itemId: a.itemId,
             batchId: a.batchId,
             type: StockMovementType.DISPENSE,
             quantityDelta: -a.quantity,
-            balanceAfter: refreshed.availableQty,
+            balanceAfter: a.balanceAfter,
             unitCost: a.unitCost,
             referenceType: 'PHARMACY_SALE',
             referenceId: sale.id,
             reason: `Dispensed (${saleNumber}) for ${dto.patientName.trim()}`,
             performedById: actorId,
-          },
+          })),
         });
       }
 
@@ -357,7 +359,9 @@ export class PharmacyService {
       });
 
       return sale;
-    });
+      },
+      { maxWait: 10000, timeout: 25000 },
+    );
   }
 
   async listSales(tenantId: string, branchId?: string) {
@@ -482,7 +486,7 @@ export class PharmacyService {
       });
 
       return ret;
-    });
+    }, { maxWait: 10000, timeout: 25000 });
   }
 
   /**
