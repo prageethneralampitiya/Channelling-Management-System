@@ -25,6 +25,8 @@ import {
   RotateCcw,
   UserX,
   Ban,
+  Trash2,
+  Pencil,
 } from 'lucide-react';
 import { apiFetch, getStoredUser, logoutSession, WS_BASE } from '@/lib/api';
 import { ThermalReceiptModal, ReceiptPayload } from '@/components/ThermalReceiptModal';
@@ -179,6 +181,36 @@ function ReceptionPortalContent() {
   }, [selectedSessionId]);
 
   const activeSession = sessions.find((s) => s.id === selectedSessionId) || null;
+  const [doctorTimes, setDoctorTimes] = useState<Record<string, { start: string; end: string }>>({});
+  const [editingTime, setEditingTime] = useState(false);
+  const [editStartTime, setEditStartTime] = useState('17:00');
+  const [editEndTime, setEditEndTime] = useState('20:00');
+
+  function getDocTime(doctorId: string) {
+    return doctorTimes[doctorId] || { start: startTime, end: endTime };
+  }
+
+  function setDocTime(doctorId: string, field: 'start' | 'end', value: string) {
+    setDoctorTimes((prev) => ({
+      ...prev,
+      [doctorId]: {
+        ...(prev[doctorId] || { start: startTime, end: endTime }),
+        [field]: value,
+      },
+    }));
+  }
+
+  function applyTimePreset(label: string, start: string, end: string) {
+    setSessionLabel(label);
+    setStartTime(start);
+    setEndTime(end);
+  }
+
+  function toTimeInputValue(isoString?: string) {
+    if (!isoString) return '17:00';
+    const dt = new Date(isoString);
+    return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+  }
 
   async function activateDoctorSession(doctor: any) {
     const branchId = doctor.branches?.[0]?.branch?.id || branches[0]?.id;
@@ -187,14 +219,15 @@ function ReceptionPortalContent() {
       return;
     }
 
+    const docTime = getDocTime(doctor.id);
     setActivatingDoctorId(doctor.id);
     setError('');
     setMessage('');
     try {
       const dateStr = todayIsoDate();
-      const arrivalIso = new Date(`${dateStr}T${startTime}:00`).toISOString();
-      const expectedIso = new Date(`${dateStr}T${startTime}:00`).toISOString();
-      const endIso = new Date(`${dateStr}T${endTime}:00`).toISOString();
+      const arrivalIso = new Date(`${dateStr}T${docTime.start}:00`).toISOString();
+      const expectedIso = new Date(`${dateStr}T${docTime.start}:00`).toISOString();
+      const endIso = new Date(`${dateStr}T${docTime.end}:00`).toISOString();
 
       const created = await apiFetch('/sessions', {
         method: 'POST',
@@ -212,7 +245,9 @@ function ReceptionPortalContent() {
         }),
       });
 
-      setMessage(`Activated ${doctor.fullName} (${sessionLabel}) for today.`);
+      setMessage(
+        `Activated ${doctor.fullName} (${sessionLabel}: ${docTime.start}–${docTime.end}) for today.`,
+      );
       await loadDashboard();
       setSelectedSessionId(created.id);
     } catch (err: any) {
@@ -250,6 +285,9 @@ function ReceptionPortalContent() {
     status?: string;
     delayMinutes?: number;
     markArrived?: boolean;
+    arrivalTime?: string;
+    expectedStartTime?: string;
+    sessionEndTime?: string;
   }) {
     if (!activeSession) return;
     try {
@@ -259,10 +297,44 @@ function ReceptionPortalContent() {
         body: JSON.stringify(patch),
       });
       setMessage(patch.markArrived ? 'Doctor marked as arrived.' : 'Session updated.');
+      setEditingTime(false);
       await loadDashboard();
       await loadQueue(activeSession.id);
     } catch (err: any) {
       setError(err.message);
+    }
+  }
+
+  async function saveActiveSessionTime(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeSession) return;
+    const dateStr = new Date(activeSession.sessionDate).toISOString().slice(0, 10);
+    await updateActiveSession({
+      arrivalTime: new Date(`${dateStr}T${editStartTime}:00`).toISOString(),
+      expectedStartTime: new Date(`${dateStr}T${editStartTime}:00`).toISOString(),
+      sessionEndTime: new Date(`${dateStr}T${editEndTime}:00`).toISOString(),
+    });
+  }
+
+  async function deleteActiveSession() {
+    if (!activeSession) return;
+    if (
+      !window.confirm(
+        `Delete "${activeSession.doctor.fullName} — ${activeSession.label}"? This only succeeds if no patients have booked this session.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      setError('');
+      setMessage('');
+      await apiFetch(`/sessions/${activeSession.id}`, { method: 'DELETE' });
+      setMessage(`Deleted session "${activeSession.doctor.fullName} — ${activeSession.label}".`);
+      setSelectedSessionId('');
+      setQueueData(null);
+      await loadDashboard();
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete session');
     }
   }
 
@@ -502,21 +574,41 @@ function ReceptionPortalContent() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <select
-                value={sessionLabel}
-                onChange={(e) => setSessionLabel(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-medium"
-              >
-                <option value="Morning Session">Morning Session</option>
-                <option value="Afternoon Session">Afternoon Session</option>
-                <option value="Evening Session">Evening Session</option>
-              </select>
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => applyTimePreset('Morning Session', '08:30', '11:30')}
+                  className={`rounded-md px-2 py-1 font-semibold ${
+                    sessionLabel === 'Morning Session' ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600'
+                  }`}
+                >
+                  Morning (8:30–11:30)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyTimePreset('Afternoon Session', '13:30', '16:00')}
+                  className={`rounded-md px-2 py-1 font-semibold ${
+                    sessionLabel === 'Afternoon Session' ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600'
+                  }`}
+                >
+                  Afternoon (1:30–4:00)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyTimePreset('Evening Session', '17:00', '20:00')}
+                  className={`rounded-md px-2 py-1 font-semibold ${
+                    sessionLabel === 'Evening Session' ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600'
+                  }`}
+                >
+                  Evening (5:00–8:00)
+                </button>
+              </div>
               <input
                 type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
                 className="rounded-lg border border-slate-300 px-2 py-1.5"
-                title="Session Start Time"
+                title="Default Session Start Time"
               />
               <span className="text-slate-400">to</span>
               <input
@@ -524,7 +616,7 @@ function ReceptionPortalContent() {
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
                 className="rounded-lg border border-slate-300 px-2 py-1.5"
-                title="Session End Time"
+                title="Default Session End Time"
               />
               <input
                 type="number"
@@ -555,49 +647,72 @@ function ReceptionPortalContent() {
               const isActiveToday =
                 primarySession &&
                 (primarySession.status === 'OPEN' || primarySession.status === 'IN_PROGRESS');
+              const docTime = getDocTime(doc.id);
 
               return (
                 <div
                   key={doc.id}
-                  className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
+                  className={`flex flex-col justify-between gap-2.5 rounded-xl border p-3.5 transition ${
                     isActiveToday
                       ? 'border-teal-300 bg-teal-50/40'
                       : 'border-slate-200 bg-slate-50/50'
                   }`}
                 >
-                  <label className="flex flex-1 cursor-pointer items-start gap-3">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(isActiveToday)}
+                  <div className="flex items-start justify-between gap-2">
+                    <label className="flex flex-1 cursor-pointer items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(isActiveToday)}
+                        disabled={activatingDoctorId === doc.id}
+                        onChange={() => toggleDoctorCheckbox(doc, primarySession)}
+                        className="mt-1 h-4 w-4 rounded border-slate-300 accent-teal-600"
+                      />
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900">{doc.fullName}</div>
+                        <div className="text-xs text-slate-500">
+                          {doc.specialties?.map((sp: any) => sp.specialty?.name).join(', ') || 'General'}
+                        </div>
+                        <div className="mt-1 text-xs">
+                          {docSessions.length > 0 ? (
+                            <span className="font-medium text-teal-700">
+                              {docSessions.length} session(s) today · {primarySession.status}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Not active today</span>
+                          )}
+                        </div>
+                      </div>
+                    </label>
+                    <button
+                      type="button"
                       disabled={activatingDoctorId === doc.id}
-                      onChange={() => toggleDoctorCheckbox(doc, primarySession)}
-                      className="mt-1 h-4 w-4 rounded border-slate-300 accent-teal-600"
+                      onClick={() => activateDoctorSession(doc)}
+                      title="Add session for this doctor with the time below"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Session
+                    </button>
+                  </div>
+
+                  {/* Per-doctor quick time selector */}
+                  <div className="flex items-center gap-1.5 border-t border-slate-200/70 pt-2 text-[11px] text-slate-600">
+                    <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                    <input
+                      type="time"
+                      value={docTime.start}
+                      onChange={(e) => setDocTime(doc.id, 'start', e.target.value)}
+                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
+                      title={`${doc.fullName} start time`}
                     />
-                    <div>
-                      <div className="text-sm font-semibold text-slate-900">{doc.fullName}</div>
-                      <div className="text-xs text-slate-500">
-                        {doc.specialties?.map((sp: any) => sp.specialty?.name).join(', ') || 'General'}
-                      </div>
-                      <div className="mt-1 text-xs">
-                        {docSessions.length > 0 ? (
-                          <span className="font-medium text-teal-700">
-                            {docSessions.length} session(s) today · {primarySession.status}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">Not active today</span>
-                        )}
-                      </div>
-                    </div>
-                  </label>
-                  <button
-                    type="button"
-                    disabled={activatingDoctorId === doc.id}
-                    onClick={() => activateDoctorSession(doc)}
-                    title="Add another session for this doctor today"
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Session
-                  </button>
+                    <span>to</span>
+                    <input
+                      type="time"
+                      value={docTime.end}
+                      onChange={(e) => setDocTime(doc.id, 'end', e.target.value)}
+                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
+                      title={`${doc.fullName} end time`}
+                    />
+                  </div>
                 </div>
               );
             })}
@@ -674,12 +789,78 @@ function ReceptionPortalContent() {
                 )}
                 <button
                   type="button"
+                  onClick={() => {
+                    setEditStartTime(toTimeInputValue(activeSession.expectedStartTime));
+                    setEditEndTime(toTimeInputValue(activeSession.sessionEndTime));
+                    setEditingTime((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Edit Time (
+                  {new Date(activeSession.expectedStartTime).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                  –
+                  {new Date(activeSession.sessionEndTime).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                  )
+                </button>
+                <button
+                  type="button"
                   onClick={() => updateActiveSession({ status: 'CLOSED' })}
                   className="inline-flex items-center gap-1 rounded-md bg-red-50 px-2.5 py-1 font-medium text-red-700 hover:bg-red-100"
                 >
                   <XCircle className="h-3.5 w-3.5" /> Close Session
                 </button>
+                <button
+                  type="button"
+                  onClick={deleteActiveSession}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-100"
+                  title="Delete session (only if 0 patients booked)"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete Session
+                </button>
               </div>
+            )}
+
+            {activeSession && editingTime && (
+              <form
+                onSubmit={saveActiveSessionTime}
+                className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-teal-200 bg-teal-50/40 p-2.5 text-xs"
+              >
+                <span className="font-semibold text-teal-900">Set Time:</span>
+                <input
+                  type="time"
+                  required
+                  value={editStartTime}
+                  onChange={(e) => setEditStartTime(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1"
+                />
+                <span>to</span>
+                <input
+                  type="time"
+                  required
+                  value={editEndTime}
+                  onChange={(e) => setEditEndTime(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1"
+                />
+                <button
+                  type="submit"
+                  className="rounded-md bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700"
+                >
+                  Save Time
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingTime(false)}
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-slate-700"
+                >
+                  Cancel
+                </button>
+              </form>
             )}
           </div>
 

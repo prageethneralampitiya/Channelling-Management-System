@@ -1,6 +1,8 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   NotFoundException,
   Param,
@@ -81,6 +83,27 @@ class UpdateSessionStatusDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  label?: string;
+
+  @IsOptional()
+  @IsDateString()
+  arrivalTime?: string;
+
+  @IsOptional()
+  @IsDateString()
+  expectedStartTime?: string;
+
+  @IsOptional()
+  @IsDateString()
+  sessionEndTime?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxPatients?: number;
 }
 
 @Controller('sessions')
@@ -218,6 +241,15 @@ export class SessionsController {
       data: {
         status: dto.status ?? existing.status,
         delayMinutes: dto.delayMinutes ?? existing.delayMinutes,
+        label: dto.label ?? existing.label,
+        arrivalTime: dto.arrivalTime ? new Date(dto.arrivalTime) : existing.arrivalTime,
+        expectedStartTime: dto.expectedStartTime
+          ? new Date(dto.expectedStartTime)
+          : existing.expectedStartTime,
+        sessionEndTime: dto.sessionEndTime
+          ? new Date(dto.sessionEndTime)
+          : existing.sessionEndTime,
+        maxPatients: dto.maxPatients ?? existing.maxPatients,
         actualArrivalTime: dto.markArrived
           ? existing.actualArrivalTime ?? new Date()
           : existing.actualArrivalTime,
@@ -237,13 +269,65 @@ export class SessionsController {
         entityType: 'DoctorSession',
         entityId: id,
         ipAddress: getRequestIp(),
-        beforeData: { status: existing.status, delayMinutes: existing.delayMinutes },
-        afterData: { status: updated.status, delayMinutes: updated.delayMinutes },
+        beforeData: {
+          status: existing.status,
+          delayMinutes: existing.delayMinutes,
+          expectedStartTime: existing.expectedStartTime,
+          sessionEndTime: existing.sessionEndTime,
+        },
+        afterData: {
+          status: updated.status,
+          delayMinutes: updated.delayMinutes,
+          expectedStartTime: updated.expectedStartTime,
+          sessionEndTime: updated.sessionEndTime,
+        },
       },
     });
 
     await this.queueService.recalculateAndBroadcast(tenantId, updated.branchId, updated.id);
     return updated;
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
+  @Delete(':id')
+  async remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    const existing = await this.prisma.doctorSession.findFirst({
+      where: { id, tenantId },
+      include: {
+        doctor: { select: { fullName: true } },
+        _count: { select: { appointments: true } },
+      },
+    });
+    if (!existing) throw new NotFoundException('Session not found');
+    assertBranchAccess(user, existing.branchId);
+
+    if (existing._count.appointments > 0) {
+      throw new BadRequestException(
+        `Cannot delete this session because it already has ${existing._count.appointments} booked patient(s). Pause or Close it instead.`,
+      );
+    }
+
+    await this.prisma.doctorSession.delete({ where: { id } });
+
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        actorId: user.userId,
+        action: 'SESSION_DELETED',
+        entityType: 'DoctorSession',
+        entityId: id,
+        ipAddress: getRequestIp(),
+        beforeData: {
+          doctorName: existing.doctor.fullName,
+          label: existing.label,
+          sessionDate: existing.sessionDate,
+        },
+      },
+    });
+
+    return { deleted: true, id };
   }
 }
 
