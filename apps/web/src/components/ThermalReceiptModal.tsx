@@ -133,28 +133,13 @@ function buildEscPosBase64(receipt: ReceiptPayload): string {
   return btoa(binary);
 }
 
-export function ThermalReceiptModal({ receipt, onClose }: Props) {
-  const [qrSvg, setQrSvg] = useState<string>('');
-  const [bridgeMsg, setBridgeMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [sendingBridge, setSendingBridge] = useState(false);
-
-  useEffect(() => {
-    setBridgeMsg(null);
-    if (!receipt) return;
-    QRCode.toString(receipt.qrToken, {
-      type: 'svg',
-      width: 140,
-      margin: 1,
-    })
-      .then(setQrSvg)
-      .catch(() => setQrSvg(''));
-  }, [receipt]);
-
-  if (!receipt) return null;
-
+function buildReceiptHtml(
+  receipt: ReceiptPayload,
+  qrSvg: string,
+  autoPrintOnLoad: boolean,
+): string {
   const isChit = receipt.type === 'CHANNELING_CHIT';
   const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
-  const bridgeUrl = (receipt.printer?.bridgeUrl || 'http://localhost:9100').replace(/\/+$/, '');
   const balanceDue = receipt.balanceDue ?? 0;
   const paidAmount = receipt.paidAmount ?? 0;
   const etaFormatted = receipt.estimatedTime
@@ -166,46 +151,7 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
   const dateFormatted = new Date(receipt.sessionDate).toLocaleDateString();
   const printedAtFormatted = new Date(receipt.printedAt).toLocaleString();
 
-  async function handleDirectEscPos() {
-    if (!receipt) return;
-    setSendingBridge(true);
-    setBridgeMsg(null);
-    try {
-      const res = await fetch(`${bridgeUrl}/print`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          printerName: receipt.printer?.name || `Thermal ${paperWidthMm}mm`,
-          paperWidthMm,
-          connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
-          rawEscPosBase64: buildEscPosBase64(receipt),
-          qrToken: receipt.qrToken,
-          receiptNumber: receipt.receiptNumber,
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`Bridge responded ${res.status}`);
-      }
-      setBridgeMsg({
-        type: 'ok',
-        text: `Sent to ${receipt.printer?.name || 'ESC/POS bridge'} (${bridgeUrl}).`,
-      });
-    } catch {
-      setBridgeMsg({
-        type: 'err',
-        text: `Print bridge not reachable at ${bridgeUrl}. Use Browser Print instead.`,
-      });
-    } finally {
-      setSendingBridge(false);
-    }
-  }
-
-  function handlePrint80mm() {
-    if (!receipt) return;
-    const printWin = window.open('', '_blank', 'width=360,height=680');
-    if (!printWin) return;
-
-    const html = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
@@ -314,19 +260,198 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
   <div class="divider"></div>
   <div class="center small">${escapeHtml(receipt.receiptFooter || '')}</div>
   <div class="center small" style="margin-top:4px;">Printed: ${escapeHtml(printedAtFormatted)}</div>
-
-  <script>
+  ${
+    autoPrintOnLoad
+      ? `<script>
     window.onload = function() {
       window.focus();
       window.print();
     };
-  </script>
+  </script>`
+      : ''
+  }
 </body>
 </html>`;
+}
 
-    printWin.document.open();
-    printWin.document.write(html);
-    printWin.document.close();
+function printHtmlViaHiddenIframe(html: string): void {
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  iframe.style.visibility = 'hidden';
+  iframe.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(iframe);
+
+  const cleanup = () => {
+    try {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+    } catch {
+      // ignore cleanup errors
+    }
+  };
+
+  const doc = iframe.contentDocument || iframe.contentWindow?.document;
+  if (!doc || !iframe.contentWindow) {
+    cleanup();
+    return;
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  const win = iframe.contentWindow;
+  win.addEventListener('afterprint', () => {
+    setTimeout(cleanup, 300);
+  });
+
+  // Trigger print once layout/SVG is painted
+  setTimeout(() => {
+    try {
+      win.focus();
+      win.print();
+    } catch {
+      cleanup();
+    }
+  }, 80);
+
+  // Safety cleanup if afterprint never fires
+  setTimeout(cleanup, 60000);
+}
+
+/**
+ * Prints a thermal receipt directly with zero preview modal:
+ * 1. Tries the local ESC/POS print bridge first (fully silent USB/LAN printing).
+ * 2. Falls back to printing via a hidden iframe (fully silent when Chrome runs with --kiosk-printing).
+ */
+export async function printReceiptDirect(
+  receipt: ReceiptPayload,
+): Promise<{ mode: 'bridge' | 'browser'; printerName?: string }> {
+  const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
+  const bridgeUrl = (receipt.printer?.bridgeUrl || 'http://localhost:9100').replace(/\/+$/, '');
+  const printerName = receipt.printer?.name || `Thermal ${paperWidthMm}mm`;
+
+  // Step 1: Try local ESC/POS bridge with a short timeout
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1200);
+  try {
+    const res = await fetch(`${bridgeUrl}/print`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        printerName,
+        paperWidthMm,
+        connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
+        rawEscPosBase64: buildEscPosBase64(receipt),
+        qrToken: receipt.qrToken,
+        receiptNumber: receipt.receiptNumber,
+      }),
+    });
+    clearTimeout(timeout);
+    if (res.ok) {
+      return { mode: 'bridge', printerName };
+    }
+  } catch {
+    clearTimeout(timeout);
+  }
+
+  // Step 2: Hidden-iframe direct browser print (no preview modal, no popup blocker)
+  let qrSvg = '';
+  if (receipt.type === 'CHANNELING_CHIT' && receipt.qrToken) {
+    try {
+      qrSvg = await QRCode.toString(receipt.qrToken, {
+        type: 'svg',
+        width: 140,
+        margin: 1,
+      });
+    } catch {
+      qrSvg = '';
+    }
+  }
+
+  const html = buildReceiptHtml(receipt, qrSvg, false);
+  printHtmlViaHiddenIframe(html);
+  return { mode: 'browser', printerName };
+}
+
+export function ThermalReceiptModal({ receipt, onClose }: Props) {
+  const [qrSvg, setQrSvg] = useState<string>('');
+  const [bridgeMsg, setBridgeMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [sendingBridge, setSendingBridge] = useState(false);
+
+  useEffect(() => {
+    setBridgeMsg(null);
+    if (!receipt) return;
+    QRCode.toString(receipt.qrToken, {
+      type: 'svg',
+      width: 140,
+      margin: 1,
+    })
+      .then(setQrSvg)
+      .catch(() => setQrSvg(''));
+  }, [receipt]);
+
+  if (!receipt) return null;
+
+  const isChit = receipt.type === 'CHANNELING_CHIT';
+  const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
+  const bridgeUrl = (receipt.printer?.bridgeUrl || 'http://localhost:9100').replace(/\/+$/, '');
+  const balanceDue = receipt.balanceDue ?? 0;
+  const paidAmount = receipt.paidAmount ?? 0;
+  const etaFormatted = receipt.estimatedTime
+    ? new Date(receipt.estimatedTime).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : 'TBA';
+  const dateFormatted = new Date(receipt.sessionDate).toLocaleDateString();
+  const printedAtFormatted = new Date(receipt.printedAt).toLocaleString();
+
+  async function handleDirectEscPos() {
+    if (!receipt) return;
+    setSendingBridge(true);
+    setBridgeMsg(null);
+    try {
+      const res = await fetch(`${bridgeUrl}/print`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          printerName: receipt.printer?.name || `Thermal ${paperWidthMm}mm`,
+          paperWidthMm,
+          connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
+          rawEscPosBase64: buildEscPosBase64(receipt),
+          qrToken: receipt.qrToken,
+          receiptNumber: receipt.receiptNumber,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Bridge responded ${res.status}`);
+      }
+      setBridgeMsg({
+        type: 'ok',
+        text: `Sent to ${receipt.printer?.name || 'ESC/POS bridge'} (${bridgeUrl}).`,
+      });
+    } catch {
+      setBridgeMsg({
+        type: 'err',
+        text: `Print bridge not reachable at ${bridgeUrl}. Use Browser Print instead.`,
+      });
+    } finally {
+      setSendingBridge(false);
+    }
+  }
+
+  function handlePrint80mm() {
+    if (!receipt) return;
+    const html = buildReceiptHtml(receipt, qrSvg, false);
+    printHtmlViaHiddenIframe(html);
   }
 
   return (

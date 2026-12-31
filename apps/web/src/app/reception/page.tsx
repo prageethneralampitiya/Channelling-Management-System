@@ -32,7 +32,11 @@ import {
   Plus,
 } from 'lucide-react';
 import { apiFetch, getStoredUser, logoutSession, WS_BASE } from '@/lib/api';
-import { ThermalReceiptModal, ReceiptPayload } from '@/components/ThermalReceiptModal';
+import {
+  ThermalReceiptModal,
+  ReceiptPayload,
+  printReceiptDirect,
+} from '@/components/ThermalReceiptModal';
 import { PatientDirectoryModal } from '@/components/PatientDirectoryModal';
 import { QrCameraScannerModal } from '@/components/QrCameraScannerModal';
 import { AuthGuard } from '@/components/AuthGuard';
@@ -48,6 +52,7 @@ interface DefaultSlotTimes {
 }
 
 const DEFAULT_SLOT_STORAGE_KEY = 'cms_default_session_times';
+const INSTANT_PRINT_STORAGE_KEY = 'cms_reception_instant_print';
 
 const INITIAL_SLOT_TIMES: DefaultSlotTimes = {
   morning: { start: '08:30', end: '11:30' },
@@ -178,8 +183,9 @@ function ReceptionPortalContent() {
   const [customTimes, setCustomTimes] = useState<Record<string, { start: string; end: string }>>({});
   const [customTimeErrors, setCustomTimeErrors] = useState<Record<string, string>>({});
   const [busySlotKey, setBusySlotKey] = useState<string | null>(null);
+  const [instantPrint, setInstantPrint] = useState(true);
 
-  // Load persisted default session times from localStorage
+  // Load persisted default session times & instant print preference from localStorage
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(DEFAULT_SLOT_STORAGE_KEY);
@@ -190,10 +196,31 @@ function ReceptionPortalContent() {
           setDraftDefaultTimes(parsed);
         }
       }
+      const savedPrint = window.localStorage.getItem(INSTANT_PRINT_STORAGE_KEY);
+      if (savedPrint === 'false') {
+        setInstantPrint(false);
+      }
     } catch {
       // ignore malformed localStorage
     }
   }, []);
+
+  function toggleInstantPrint() {
+    setInstantPrint((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(INSTANT_PRINT_STORAGE_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      setMessage(
+        next
+          ? 'Auto-Print ON — clicking Chit or Receipt prints immediately without preview.'
+          : 'Auto-Print OFF — clicking Chit or Receipt will show the 80mm thermal preview.',
+      );
+      return next;
+    });
+  }
 
   async function loadStockAlerts() {
     try {
@@ -727,7 +754,17 @@ function ReceptionPortalContent() {
         method: 'POST',
         body: JSON.stringify({ appointmentId, type }),
       });
-      setActiveReceipt(payload);
+      if (instantPrint) {
+        const result = await printReceiptDirect(payload);
+        const docLabel = type === 'CHANNELING_CHIT' ? 'Chit' : 'Receipt';
+        setMessage(
+          result.mode === 'bridge'
+            ? `Printed ${docLabel} (${payload.receiptNumber}) on ${result.printerName || 'Thermal Printer'}.`
+            : `Sent ${docLabel} (${payload.receiptNumber}) directly to printer.`,
+        );
+      } else {
+        setActiveReceipt(payload);
+      }
     } catch (err: any) {
       setError(err.message || 'Failed to generate receipt');
     } finally {
@@ -893,6 +930,23 @@ function ReceptionPortalContent() {
 
           {/* Right: Utility Navigation */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs font-medium lg:pb-0">
+            <button
+              type="button"
+              onClick={toggleInstantPrint}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold transition ${
+                instantPrint
+                  ? 'border-[#9fd3c9] bg-[#eefaf7] text-[#1d5c53] hover:bg-[#dff4ee]'
+                  : 'border-[#e2e8f0] bg-white text-[#475569] hover:bg-[#f8fafc]'
+              }`}
+              title={
+                instantPrint
+                  ? 'Auto-Print is ON: clicking Chit or Receipt prints immediately without preview. Click to switch to Preview mode.'
+                  : 'Auto-Print is OFF: clicking Chit or Receipt opens preview first. Click to enable 1-click Auto-Print.'
+              }
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>{instantPrint ? 'Auto-Print: ON' : 'Print Preview'}</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowDirectory(true)}
