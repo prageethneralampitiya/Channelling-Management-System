@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { History, MessageSquare, Plus, Printer, Send, Settings, Trash2 } from 'lucide-react';
+import { Globe, History, MessageSquare, Plus, Printer, Send, Settings, Trash2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { notifySiteBrandingUpdated } from '@/components/SiteBrandingLoader';
 
 interface Props {
   mode: 'settings' | 'audit';
@@ -48,6 +49,10 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
   const [testSmsMobile, setTestSmsMobile] = useState('');
   const [sendingTestSms, setSendingTestSms] = useState(false);
 
+  // Site Branding (Site Name & Favicon — Super Admin only)
+  const [brandingForm, setBrandingForm] = useState({ siteName: '', faviconDataUrl: '' });
+  const [brandingSaving, setBrandingSaving] = useState(false);
+
   const [printerForm, setPrinterForm] = useState({
     branchId: '',
     name: 'Front Desk 80mm',
@@ -58,15 +63,22 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
 
   async function loadSettings() {
     try {
-      const [s, p, b, smsData] = await Promise.all([
+      const [s, p, b, smsData, brandingData] = await Promise.all([
         apiFetch<any[]>('/admin/settings'),
         apiFetch<any[]>('/admin/printers'),
         apiFetch<any[]>('/branches'),
         apiFetch<{ config: any; logs: any[] }>('/sms/config').catch(() => null),
+        apiFetch<{ siteName: string; faviconDataUrl: string }>('/branding').catch(() => null),
       ]);
       setSettings(s);
       setPrinters(p);
       setBranches(b);
+      if (brandingData) {
+        setBrandingForm({
+          siteName: brandingData.siteName || '',
+          faviconDataUrl: brandingData.faviconDataUrl || '',
+        });
+      }
       if (b.length > 0 && !printerForm.branchId) {
         setPrinterForm((prev) => ({ ...prev, branchId: b[0].id }));
       }
@@ -93,6 +105,55 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
       }
     } catch (err: any) {
       setError(err.message || 'Failed to load settings');
+    }
+  }
+
+  function handleFaviconUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 64;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const scale = Math.min(size / img.width, size / img.height);
+          const w = img.width * scale;
+          const h = img.height * scale;
+          ctx.clearRect(0, 0, size, size);
+          ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+          setBrandingForm((prev) => ({
+            ...prev,
+            faviconDataUrl: canvas.toDataURL('image/png'),
+          }));
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
+  async function saveBranding(e: React.FormEvent) {
+    e.preventDefault();
+    setBrandingSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const saved = await apiFetch<{ siteName: string; faviconDataUrl: string }>('/branding', {
+        method: 'PUT',
+        body: JSON.stringify(brandingForm),
+      });
+      notifySiteBrandingUpdated(saved);
+      setSuccess('Site Name & Favicon updated across the platform.');
+    } catch (err: any) {
+      setError(err.message || 'Failed to save site branding');
+    } finally {
+      setBrandingSaving(false);
     }
   }
 
@@ -315,6 +376,78 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
           {success}
         </div>
       )}
+
+      {/* Site Name & Favicon (Super Admin Only) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+            <Globe className="h-5 w-5 text-teal-600" /> Site Name &amp; Favicon (Super Admin)
+          </h2>
+          <p className="text-xs text-slate-500">
+            Customize the browser tab title (site name) and favicon icon across all portals.
+          </p>
+        </div>
+
+        <form onSubmit={saveBranding} className="grid gap-4 md:grid-cols-2 text-xs">
+          <div>
+            <label className="block font-semibold text-slate-700">
+              Site Name (Browser Tab Title)
+            </label>
+            <input
+              value={brandingForm.siteName}
+              onChange={(e) => setBrandingForm({ ...brandingForm, siteName: e.target.value })}
+              placeholder="e.g. Sethsa Channeling Center"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700">
+              Favicon Icon (PNG / JPG / SVG / ICO)
+            </label>
+            <div className="mt-1 flex flex-wrap items-center gap-3">
+              {brandingForm.faviconDataUrl ? (
+                <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={brandingForm.faviconDataUrl}
+                    alt="Favicon preview"
+                    className="h-6 w-6 object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setBrandingForm({ ...brandingForm, faviconDataUrl: '' })}
+                    className="text-[11px] font-semibold text-rose-700 hover:underline"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-500">Default icon</span>
+              )}
+              <label className="cursor-pointer rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 font-semibold text-teal-800 hover:bg-teal-100">
+                Upload Favicon
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/svg+xml,image/x-icon,image/webp"
+                  onChange={handleFaviconUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="md:col-span-2">
+            <button
+              type="submit"
+              disabled={brandingSaving}
+              className="rounded-lg bg-teal-600 px-4 py-2 font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+            >
+              {brandingSaving ? 'Saving...' : 'Save Site Name & Favicon'}
+            </button>
+          </div>
+        </form>
+      </section>
 
       {/* SMS Gateway & Online Booking OTP */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">

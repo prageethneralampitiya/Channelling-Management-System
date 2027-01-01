@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { SiteBrandingLoader } from '@/components/SiteBrandingLoader';
 
 export const metadata: Metadata = {
   title: 'Lanka Care CMS — Doctor Channeling & Clinic Management',
@@ -16,7 +17,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className="min-h-screen overflow-x-hidden antialiased">{children}</body>
+      <body className="min-h-screen overflow-x-hidden antialiased">
+        <SiteBrandingLoader />
+        {children}
+      </body>
     </html>
   );
 }
