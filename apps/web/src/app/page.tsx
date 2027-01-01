@@ -115,6 +115,8 @@ function QrSvg({ token, size = 148 }: { token: string; size?: number }) {
 
 export default function PatientBookingPortal() {
   const [activeTab, setActiveTab] = useState<'book' | 'track'>('book');
+  const [siteName, setSiteName] = useState('Clinic Channeling Portal');
+  const [siteLogo, setSiteLogo] = useState('');
   const [sessions, setSessions] = useState<PublicSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -150,6 +152,22 @@ export default function PatientBookingPortal() {
 
   useEffect(() => {
     fetchSessions();
+    try {
+      const raw = window.localStorage.getItem('cms_site_branding_v1');
+      if (raw) {
+        const b = JSON.parse(raw);
+        if (b?.siteName) setSiteName(b.siteName);
+        if (b?.faviconDataUrl) setSiteLogo(b.faviconDataUrl);
+      }
+    } catch {
+      // ignore
+    }
+    apiFetch<{ siteName?: string; faviconDataUrl?: string }>('/branding/public')
+      .then((b) => {
+        if (b?.siteName) setSiteName(b.siteName);
+        if (b?.faviconDataUrl) setSiteLogo(b.faviconDataUrl);
+      })
+      .catch(() => {});
   }, []);
 
   // Reset OTP when user switches doctor session
@@ -376,37 +394,48 @@ export default function PatientBookingPortal() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white">
-              <Stethoscope className="h-5 w-5" />
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-3 sm:px-4 sm:py-4">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-teal-600 text-white sm:h-10 sm:w-10">
+              {siteLogo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={siteLogo} alt={siteName} className="h-7 w-7 rounded bg-white object-contain p-0.5" />
+              ) : (
+                <Stethoscope className="h-5 w-5" />
+              )}
             </div>
-            <div>
-              <h1 className="text-lg font-bold text-slate-900">Lanka Care Medical Centre</h1>
-              <p className="text-xs text-slate-500">Online Doctor Channeling &amp; Live Queue</p>
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-bold text-slate-900 sm:text-lg">{siteName}</h1>
+              <p className="truncate text-[11px] text-slate-500 sm:text-xs">
+                Online Doctor Channeling &amp; Live Queue
+              </p>
             </div>
           </div>
-          <nav className="flex items-center gap-2 text-sm font-medium">
+          <nav className="flex shrink-0 items-center gap-1.5 text-xs font-medium sm:gap-2 sm:text-sm">
             <Link
               href="/tv"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:bg-slate-100"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 py-2 text-slate-700 hover:bg-slate-100 sm:px-3"
             >
-              <Tv className="h-4 w-4" /> Waiting Room TV
+              <Tv className="h-4 w-4" />
+              <span className="hidden sm:inline">Waiting Room TV</span>
+              <span className="sm:hidden">TV</span>
             </Link>
             <Link
               href="/login"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-white hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-white hover:bg-slate-800 sm:px-4"
             >
-              <UserCheck className="h-4 w-4" /> Staff / Doctor Portal
+              <UserCheck className="h-4 w-4" />
+              <span className="hidden sm:inline">Staff / Doctor Portal</span>
+              <span className="sm:hidden">Login</span>
             </Link>
           </nav>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-8">
+      <main className="mx-auto max-w-6xl px-3 py-5 pb-24 sm:px-4 sm:py-8 sm:pb-10">
         <section className="mb-6 rounded-2xl bg-gradient-to-r from-teal-700 to-cyan-700 p-6 text-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
@@ -1000,6 +1029,58 @@ export default function PatientBookingPortal() {
           </>
         )}
       </main>
+
+      {/* Mobile App Bottom Navigation Bar */}
+      <nav
+        aria-label="Patient Mobile Navigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur pb-safe sm:hidden"
+      >
+        <div className="grid grid-cols-3 items-stretch px-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('book')}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+              activeTab === 'book' ? 'text-teal-700' : 'text-slate-500 active:bg-slate-100'
+            }`}
+          >
+            <div
+              className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                activeTab === 'book' ? 'bg-teal-100 text-teal-700' : ''
+              }`}
+            >
+              <Calendar className="h-4 w-4" />
+            </div>
+            <span>Book Doctor</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('track')}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+              activeTab === 'track' ? 'text-teal-700' : 'text-slate-500 active:bg-slate-100'
+            }`}
+          >
+            <div
+              className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                activeTab === 'track' ? 'bg-teal-100 text-teal-700' : ''
+              }`}
+            >
+              <Search className="h-4 w-4" />
+            </div>
+            <span>Track Queue</span>
+          </button>
+
+          <Link
+            href="/login"
+            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold text-slate-500 active:bg-slate-100"
+          >
+            <div className="flex h-7 w-12 items-center justify-center rounded-full">
+              <UserCheck className="h-4 w-4" />
+            </div>
+            <span>Staff Login</span>
+          </Link>
+        </div>
+      </nav>
     </div>
   );
 }

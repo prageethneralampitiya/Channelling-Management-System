@@ -30,6 +30,8 @@ import {
   X,
   Check,
   Plus,
+  CalendarCheck,
+  Package,
 } from 'lucide-react';
 import { apiFetch, getStoredUser, logoutSession, WS_BASE } from '@/lib/api';
 import {
@@ -183,6 +185,9 @@ function ReceptionPortalContent() {
   const [editingTime, setEditingTime] = useState(false);
   const [editStartTime, setEditStartTime] = useState('17:00');
   const [editEndTime, setEditEndTime] = useState('20:00');
+
+  // Mobile app workspace tab (only affects < lg screens; desktop shows all 3 columns)
+  const [mobileDeskTab, setMobileDeskTab] = useState<'queue' | 'book' | 'stock'>('queue');
 
   // Today's Doctors view state
   const [doctorSearch, setDoctorSearch] = useState('');
@@ -1297,7 +1302,7 @@ function ReceptionPortalContent() {
       {/* VIEW 1: RECEPTION DESK (ONE SCREEN)                               */}
       {/* ================================================================= */}
       {activeView === 'desk' ? (
-        <main className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:overflow-hidden">
+        <main className="flex min-h-0 flex-1 flex-col gap-3 p-3 pb-24 lg:overflow-hidden lg:pb-3">
           {/* Active Doctor Sessions Strip */}
           <section className="shrink-0 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1501,7 +1506,9 @@ function ReceptionPortalContent() {
             {/* LEFT (310px): New Walk-In / Booking */}
             <form
               onSubmit={handleRegister}
-              className="flex w-full shrink-0 flex-col justify-between gap-3 rounded-xl border border-[#e2e8f0] bg-white p-3.5 lg:w-[310px] lg:overflow-y-auto"
+              className={`${
+                mobileDeskTab === 'book' ? 'flex' : 'hidden lg:flex'
+              } w-full shrink-0 flex-col justify-between gap-3 rounded-xl border border-[#e2e8f0] bg-white p-3.5 lg:w-[310px] lg:overflow-y-auto`}
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -1750,7 +1757,11 @@ function ReceptionPortalContent() {
             </form>
 
             {/* CENTER (flex-1): Live Session Queue Table */}
-            <section className="flex min-h-[320px] min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#e2e8f0] bg-white">
+            <section
+              className={`${
+                mobileDeskTab === 'queue' ? 'flex' : 'hidden lg:flex'
+              } min-h-[320px] min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#e2e8f0] bg-white`}
+            >
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e2e8f0] px-4 py-2.5">
                 <div className="min-w-0">
                   <h2 className="truncate text-sm font-bold text-[#111827]">
@@ -2161,7 +2172,11 @@ function ReceptionPortalContent() {
 
             {/* RIGHT (260px): Live Low Stock Alerts Sidebar */}
             {showStockSidebar && (
-              <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-[#e2e8f0] bg-white p-3.5 lg:w-[260px]">
+              <aside
+                className={`${
+                  mobileDeskTab === 'stock' ? 'flex' : 'hidden lg:flex'
+                } w-full shrink-0 flex-col overflow-hidden rounded-xl border border-[#e2e8f0] bg-white p-3.5 lg:w-[260px]`}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-bold text-[#111827]">Low Stock</h2>
                   <span
@@ -2634,6 +2649,128 @@ function ReceptionPortalContent() {
         </div>
       )}
 
+      {/* ===== MOBILE APP BOTTOM NAVIGATION BAR (< lg) ===== */}
+      <nav
+        aria-label="Reception Mobile Navigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur pb-safe lg:hidden"
+      >
+        <div className="grid grid-cols-4 items-stretch px-1 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('desk');
+              setMobileDeskTab('queue');
+            }}
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+              activeView === 'desk' && mobileDeskTab === 'queue'
+                ? 'text-[#1d5c53]'
+                : 'text-slate-500 active:bg-slate-100'
+            }`}
+          >
+            <div
+              className={`relative flex h-7 w-12 items-center justify-center rounded-full transition ${
+                activeView === 'desk' && mobileDeskTab === 'queue'
+                  ? 'bg-[#e9f7f3] text-[#1d5c53]'
+                  : ''
+              }`}
+            >
+              <Users className="h-4 w-4" />
+              {liveWaitingCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2f7f73] px-1 text-[9px] font-bold text-white">
+                  {liveWaitingCount}
+                </span>
+              )}
+            </div>
+            <span>Queue</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('desk');
+              setMobileDeskTab('book');
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+              activeView === 'desk' && mobileDeskTab === 'book'
+                ? 'text-[#1d5c53]'
+                : 'text-slate-500 active:bg-slate-100'
+            }`}
+          >
+            <div
+              className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                activeView === 'desk' && mobileDeskTab === 'book'
+                  ? 'bg-[#e9f7f3] text-[#1d5c53]'
+                  : ''
+              }`}
+            >
+              <UserPlus className="h-4 w-4" />
+            </div>
+            <span>New Book</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveView('doctors')}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+              activeView === 'doctors'
+                ? 'text-[#1d5c53]'
+                : 'text-slate-500 active:bg-slate-100'
+            }`}
+          >
+            <div
+              className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                activeView === 'doctors' ? 'bg-[#e9f7f3] text-[#1d5c53]' : ''
+              }`}
+            >
+              <CalendarCheck className="h-4 w-4" />
+            </div>
+            <span>Doctors</span>
+          </button>
+
+          {showStockSidebar ? (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('desk');
+                setMobileDeskTab('stock');
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+                activeView === 'desk' && mobileDeskTab === 'stock'
+                  ? 'text-[#1d5c53]'
+                  : 'text-slate-500 active:bg-slate-100'
+              }`}
+            >
+              <div
+                className={`relative flex h-7 w-12 items-center justify-center rounded-full transition ${
+                  activeView === 'desk' && mobileDeskTab === 'stock'
+                    ? 'bg-[#e9f7f3] text-[#1d5c53]'
+                    : ''
+                }`}
+              >
+                <Package className="h-4 w-4" />
+                {((stockAlerts?.lowStockCount || 0) + (stockAlerts?.outOfStockCount || 0)) > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white">
+                    {(stockAlerts?.lowStockCount || 0) + (stockAlerts?.outOfStockCount || 0)}
+                  </span>
+                )}
+              </div>
+              <span>Stock</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowDirectory(true)}
+              className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold text-slate-500 active:bg-slate-100"
+            >
+              <div className="flex h-7 w-12 items-center justify-center rounded-full">
+                <Search className="h-4 w-4" />
+              </div>
+              <span>Patients</span>
+            </button>
+          )}
+        </div>
+      </nav>
+
       {/* ===== MODALS ===== */}
       <ThermalReceiptModal receipt={activeReceipt} onClose={() => setActiveReceipt(null)} />
       <PatientDirectoryModal
@@ -2644,6 +2781,7 @@ function ReceptionPortalContent() {
           setPatientName(patient.fullName);
           setPatientMobile(patient.mobile);
           setActiveView('desk');
+          setMobileDeskTab('book');
           setMessage(`Selected returning patient ${patient.fullName} (${patient.patientCode}).`);
         }}
       />

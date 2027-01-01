@@ -32,6 +32,12 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title,
     description: 'Doctor Channeling & Complete Clinic Management Platform',
+    manifest: '/manifest.webmanifest',
+    appleWebApp: {
+      capable: true,
+      statusBarStyle: 'default',
+      title,
+    },
     ...(favicon
       ? {
           icons: {
@@ -48,6 +54,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
+  viewportFit: 'cover',
   themeColor: '#2f7f73',
 };
 

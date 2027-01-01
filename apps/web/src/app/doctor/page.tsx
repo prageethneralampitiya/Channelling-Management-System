@@ -492,30 +492,30 @@ function DoctorPortalContent() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-3 sm:px-4 sm:py-4">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white sm:h-10 sm:w-10">
               <Stethoscope className="h-5 w-5" />
             </div>
-            <div>
-              <h1 className="text-lg font-bold text-slate-900">
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-bold text-slate-900 sm:text-lg">
                 {analytics?.doctor?.fullName || 'Doctor Console'}
               </h1>
-              <p className="text-xs text-slate-500">
+              <p className="truncate text-[11px] text-slate-500 sm:text-xs">
                 {analytics?.doctor?.specialties?.length
                   ? `${analytics.doctor.specialties.join(' · ')} · `
                   : ''}
-                Personal Queue, Income, Averages &amp; Patient History
+                Personal Queue, Income &amp; History
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex shrink-0 items-center gap-1.5 text-sm sm:gap-2">
             {analytics && (
-              <div className="hidden sm:flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs">
+              <div className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] sm:text-xs">
                 <Wallet className="h-3.5 w-3.5 text-emerald-700" />
-                <span className="text-emerald-800">Today&apos;s Fee:</span>
+                <span className="hidden text-emerald-800 sm:inline">Today&apos;s Fee:</span>
                 <span className="font-bold text-emerald-950">
                   {formatMoney(analytics.summary.todayIncome, currency)}
                 </span>
@@ -524,7 +524,7 @@ function DoctorPortalContent() {
             {isAdminOrOwner && (
               <Link
                 href="/admin"
-                className="rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100"
+                className="hidden rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-100 sm:inline-block"
               >
                 Admin Portal
               </Link>
@@ -534,16 +534,18 @@ function DoctorPortalContent() {
               onClick={() => {
                 void logoutSession();
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-800"
+              aria-label="Logout"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-2.5 py-2 text-xs text-white hover:bg-slate-800 sm:px-3 sm:py-1.5 sm:text-sm"
             >
-              <LogOut className="h-4 w-4" /> Logout
+              <LogOut className="h-4 w-4" />
+              <span className="hidden sm:inline">Logout</span>
             </Link>
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="mx-auto max-w-6xl px-4">
-          <nav className="-mb-px flex gap-1 overflow-x-auto">
+        {/* Desktop / Tablet Top Tabs */}
+        <div className="mx-auto hidden max-w-6xl px-4 sm:block">
+          <nav className="-mb-px flex gap-1 overflow-x-auto no-scrollbar">
             {[
               { id: 'queue' as const, label: 'Live Queue', icon: Activity },
               { id: 'income' as const, label: 'My Income & Money', icon: Wallet },
@@ -576,7 +578,44 @@ function DoctorPortalContent() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6">
+      {/* Mobile Bottom App Navigation Bar */}
+      <nav
+        aria-label="Doctor Mobile Navigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur pb-safe sm:hidden"
+      >
+        <div className="grid grid-cols-4 items-stretch px-1 pt-1">
+          {[
+            { id: 'queue' as const, label: 'Queue', icon: Activity },
+            { id: 'income' as const, label: 'Income', icon: Wallet },
+            { id: 'averages' as const, label: 'Stats', icon: BarChart3 },
+            { id: 'patients' as const, label: 'Patients', icon: History },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+                  active ? 'text-teal-700' : 'text-slate-500 active:bg-slate-100'
+                }`}
+              >
+                <div
+                  className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                    active ? 'bg-teal-100 text-teal-700' : ''
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </div>
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <main className="mx-auto max-w-6xl space-y-5 px-3 py-4 pb-24 sm:space-y-6 sm:px-4 sm:py-6 sm:pb-8">
         {notice && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
             {notice}
@@ -675,7 +714,7 @@ function DoctorPortalContent() {
               </div>
             </section>
 
-            <div className="grid gap-4 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
               <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <div className="text-xs text-slate-500">Arrived &amp; Waiting</div>
                 <div className="mt-1 text-2xl font-bold text-emerald-700">{waitingList.length}</div>
@@ -702,13 +741,13 @@ function DoctorPortalContent() {
             </div>
 
             <div className="grid gap-6 lg:grid-cols-3">
-              <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <h2 className="text-base font-semibold text-slate-900">Current Patient</h2>
                   <button
                     onClick={callNext}
                     disabled={!sessionId}
-                    className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-teal-700 active:scale-[0.99] disabled:opacity-50 sm:w-auto sm:py-2.5"
                   >
                     <BellRing className="h-4 w-4" /> Call Next Arrived Patient
                   </button>
