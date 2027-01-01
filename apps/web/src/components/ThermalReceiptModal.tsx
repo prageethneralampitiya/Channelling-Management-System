@@ -320,6 +320,53 @@ function buildEscPosBytes(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): 
   return bytes;
 }
 
+function resolveModernHeaderParts(
+  receipt: ReceiptPayload,
+  tpl: PrintTemplateConfig,
+): { title: string; subtitle: string; location: string } {
+  const rawTitle = tpl.headerTitle.trim();
+  const rawSubtitle = tpl.headerSubtitle.trim();
+  const rawLocation = tpl.headerLocation.trim();
+  const clinicName = (receipt.clinicName || '').trim();
+  const branchName = (receipt.branchName || '').trim();
+
+  let title = rawTitle || clinicName;
+  let subtitle = rawSubtitle;
+
+  // If no custom headerTitle was set and clinicName ends with a known suffix
+  // (e.g. "SETHSA CHANNELING CENTER"), split cleanly into "SETHSA" + "CHANNELING CENTER"
+  if (!rawTitle && clinicName) {
+    const suffixMatch = clinicName.match(
+      /^(.+?)\s+(CHANNELING\s+CENT(?:ER|RE)|MEDICAL\s+CENT(?:ER|RE)|HEALTH\s+CENT(?:ER|RE)|CLINIC)$/i,
+    );
+    if (suffixMatch) {
+      title = suffixMatch[1].trim();
+      if (!rawSubtitle) {
+        subtitle = suffixMatch[2].trim().toUpperCase();
+      }
+    }
+  }
+
+  // Never repeat subtitle if title already contains it
+  if (subtitle && title.toLowerCase().includes(subtitle.toLowerCase())) {
+    subtitle = '';
+  }
+
+  // Never repeat branchName as location if it duplicates clinicName or title
+  let location = rawLocation;
+  if (!location && branchName) {
+    const bLow = branchName.toLowerCase();
+    const cLow = clinicName.toLowerCase();
+    const tLow = title.toLowerCase();
+    const combinedLow = `${tLow} ${subtitle.toLowerCase()}`.trim();
+    if (bLow !== cLow && bLow !== tLow && bLow !== combinedLow) {
+      location = branchName;
+    }
+  }
+
+  return { title, subtitle, location };
+}
+
 function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): string {
   return encodeBytesBase64(buildEscPosBytes(receipt, copyInfo));
 }
@@ -343,9 +390,8 @@ export function buildReceiptHtml(
   const isCompact = (isOfficeCopy ? tpl.officeLayout : tpl.customerLayout) === 'COMPACT';
   const fields = isOfficeCopy ? tpl.officeFields : tpl.customerFields;
   const copyLabel = getCopyBannerLabel(tpl, copyInfo);
-  const headerTitle = tpl.headerTitle.trim() || receipt.clinicName;
-  const headerSubtitle = tpl.headerSubtitle.trim();
-  const headerLocation = tpl.headerLocation.trim() || receipt.branchName;
+  const { title: headerTitle, subtitle: headerSubtitle, location: headerLocation } =
+    resolveModernHeaderParts(receipt, tpl);
   const footerText = tpl.footerText.trim() || receipt.receiptFooter || 'Thank you. Get well soon!';
   const systemCredit = tpl.systemCredit.trim();
   const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
