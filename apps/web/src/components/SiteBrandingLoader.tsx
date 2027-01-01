@@ -5,9 +5,11 @@ import { apiFetch } from '@/lib/api';
 
 const BRANDING_CACHE_KEY = 'cms_site_branding_v1';
 
-interface SiteBranding {
+export interface SiteBranding {
   siteName?: string;
   faviconDataUrl?: string;
+  loginSubtitle?: string;
+  showDemoQuickFill?: boolean;
 }
 
 function applyBrandingToDocument(branding: SiteBranding) {

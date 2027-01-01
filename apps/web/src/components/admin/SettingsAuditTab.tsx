@@ -50,7 +50,12 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
   const [sendingTestSms, setSendingTestSms] = useState(false);
 
   // Site Branding (Site Name & Favicon — Super Admin only)
-  const [brandingForm, setBrandingForm] = useState({ siteName: '', faviconDataUrl: '' });
+  const [brandingForm, setBrandingForm] = useState({
+    siteName: '',
+    faviconDataUrl: '',
+    loginSubtitle: '',
+    showDemoQuickFill: false,
+  });
   const [brandingSaving, setBrandingSaving] = useState(false);
 
   const [printerForm, setPrinterForm] = useState({
@@ -68,7 +73,12 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
         apiFetch<any[]>('/admin/printers'),
         apiFetch<any[]>('/branches'),
         apiFetch<{ config: any; logs: any[] }>('/sms/config').catch(() => null),
-        apiFetch<{ siteName: string; faviconDataUrl: string }>('/branding').catch(() => null),
+        apiFetch<{
+          siteName: string;
+          faviconDataUrl: string;
+          loginSubtitle?: string;
+          showDemoQuickFill?: boolean;
+        }>('/branding').catch(() => null),
       ]);
       setSettings(s);
       setPrinters(p);
@@ -77,6 +87,8 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
         setBrandingForm({
           siteName: brandingData.siteName || '',
           faviconDataUrl: brandingData.faviconDataUrl || '',
+          loginSubtitle: brandingData.loginSubtitle || '',
+          showDemoQuickFill: Boolean(brandingData.showDemoQuickFill),
         });
       }
       if (b.length > 0 && !printerForm.branchId) {
@@ -144,7 +156,12 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
     setError('');
     setSuccess('');
     try {
-      const saved = await apiFetch<{ siteName: string; faviconDataUrl: string }>('/branding', {
+      const saved = await apiFetch<{
+        siteName: string;
+        faviconDataUrl: string;
+        loginSubtitle?: string;
+        showDemoQuickFill?: boolean;
+      }>('/branding', {
         method: 'PUT',
         body: JSON.stringify(brandingForm),
       });
@@ -391,7 +408,7 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
         <form onSubmit={saveBranding} className="grid gap-4 md:grid-cols-2 text-xs">
           <div>
             <label className="block font-semibold text-slate-700">
-              Site Name (Browser Tab Title)
+              Site Name (Tab Title &amp; Login Heading)
             </label>
             <input
               value={brandingForm.siteName}
@@ -403,7 +420,19 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
 
           <div>
             <label className="block font-semibold text-slate-700">
-              Favicon Icon (PNG / JPG / SVG / ICO)
+              Login Page Subtitle (optional)
+            </label>
+            <input
+              value={brandingForm.loginSubtitle}
+              onChange={(e) => setBrandingForm({ ...brandingForm, loginSubtitle: e.target.value })}
+              placeholder="e.g. Staff & Clinic Management Portal"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700">
+              Favicon &amp; Login Logo Icon (PNG / JPG / SVG / ICO)
             </label>
             <div className="mt-1 flex flex-wrap items-center gap-3">
               {brandingForm.faviconDataUrl ? (
@@ -426,7 +455,7 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
                 <span className="text-[11px] text-slate-500">Default icon</span>
               )}
               <label className="cursor-pointer rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 font-semibold text-teal-800 hover:bg-teal-100">
-                Upload Favicon
+                Upload Icon
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/svg+xml,image/x-icon,image/webp"
@@ -435,6 +464,20 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
                 />
               </label>
             </div>
+          </div>
+
+          <div className="flex items-end">
+            <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={brandingForm.showDemoQuickFill}
+                onChange={(e) =>
+                  setBrandingForm({ ...brandingForm, showDemoQuickFill: e.target.checked })
+                }
+                className="accent-teal-600"
+              />
+              Show Demo Quick-Fill Buttons on Login Page
+            </label>
           </div>
 
           <div className="md:col-span-2">

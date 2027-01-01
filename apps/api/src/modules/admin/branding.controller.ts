@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Put, Query, UseGuards } from '@nestjs/common';
-import { IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsOptional, IsString } from 'class-validator';
 import { RoleCode } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -19,6 +19,21 @@ class UpdateBrandingDto {
   @IsOptional()
   @IsString()
   faviconDataUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  loginSubtitle?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  showDemoQuickFill?: boolean;
+}
+
+interface StoredBranding {
+  siteName?: string;
+  faviconDataUrl?: string;
+  loginSubtitle?: string;
+  showDemoQuickFill?: boolean;
 }
 
 @Controller('branding')
@@ -43,10 +58,12 @@ export class BrandingController {
         orderBy: { updatedAt: 'desc' },
       });
       if (existingSetting && existingSetting.value && typeof existingSetting.value === 'object') {
-        const v = existingSetting.value as { siteName?: string; faviconDataUrl?: string };
+        const v = existingSetting.value as StoredBranding;
         return {
           siteName: v.siteName || '',
           faviconDataUrl: v.faviconDataUrl || '',
+          loginSubtitle: v.loginSubtitle || '',
+          showDemoQuickFill: Boolean(v.showDemoQuickFill),
         };
       }
       const firstTenant = await this.prisma.tenant.findFirst({
@@ -55,21 +72,22 @@ export class BrandingController {
         select: { id: true, name: true },
       });
       return {
-        siteName: firstTenant?.name || 'Clinic CMS',
+        siteName: firstTenant?.name || 'Clinic Management System',
         faviconDataUrl: '',
+        loginSubtitle: '',
+        showDemoQuickFill: false,
       };
     }
 
     const row = await this.prisma.clinicSetting.findUnique({
       where: { tenantId_key: { tenantId, key: BRANDING_KEY } },
     });
-    const v = (row?.value && typeof row.value === 'object' ? row.value : {}) as {
-      siteName?: string;
-      faviconDataUrl?: string;
-    };
+    const v = (row?.value && typeof row.value === 'object' ? row.value : {}) as StoredBranding;
     return {
       siteName: v.siteName || '',
       faviconDataUrl: v.faviconDataUrl || '',
+      loginSubtitle: v.loginSubtitle || '',
+      showDemoQuickFill: Boolean(v.showDemoQuickFill),
     };
   }
 
@@ -81,13 +99,12 @@ export class BrandingController {
     const row = await this.prisma.clinicSetting.findUnique({
       where: { tenantId_key: { tenantId, key: BRANDING_KEY } },
     });
-    const v = (row?.value && typeof row.value === 'object' ? row.value : {}) as {
-      siteName?: string;
-      faviconDataUrl?: string;
-    };
+    const v = (row?.value && typeof row.value === 'object' ? row.value : {}) as StoredBranding;
     return {
       siteName: v.siteName || '',
       faviconDataUrl: v.faviconDataUrl || '',
+      loginSubtitle: v.loginSubtitle || '',
+      showDemoQuickFill: Boolean(v.showDemoQuickFill),
     };
   }
 
@@ -99,10 +116,9 @@ export class BrandingController {
     const existing = await this.prisma.clinicSetting.findUnique({
       where: { tenantId_key: { tenantId, key: BRANDING_KEY } },
     });
-    const prev = (existing?.value && typeof existing.value === 'object' ? existing.value : {}) as {
-      siteName?: string;
-      faviconDataUrl?: string;
-    };
+    const prev = (existing?.value && typeof existing.value === 'object'
+      ? existing.value
+      : {}) as StoredBranding;
 
     const next = {
       siteName: dto.siteName !== undefined ? dto.siteName.trim() : prev.siteName || '',
@@ -110,6 +126,12 @@ export class BrandingController {
         dto.faviconDataUrl !== undefined
           ? dto.faviconDataUrl.trim()
           : prev.faviconDataUrl || '',
+      loginSubtitle:
+        dto.loginSubtitle !== undefined ? dto.loginSubtitle.trim() : prev.loginSubtitle || '',
+      showDemoQuickFill:
+        dto.showDemoQuickFill !== undefined
+          ? dto.showDemoQuickFill
+          : Boolean(prev.showDemoQuickFill),
     };
 
     const saved = await this.prisma.clinicSetting.upsert({
