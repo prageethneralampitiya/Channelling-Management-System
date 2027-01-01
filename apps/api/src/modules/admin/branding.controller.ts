@@ -63,7 +63,7 @@ export class BrandingController {
           siteName: v.siteName || '',
           faviconDataUrl: v.faviconDataUrl || '',
           loginSubtitle: v.loginSubtitle || '',
-          showDemoQuickFill: Boolean(v.showDemoQuickFill),
+          showDemoQuickFill: v.showDemoQuickFill ?? true,
         };
       }
       const firstTenant = await this.prisma.tenant.findFirst({
@@ -75,7 +75,7 @@ export class BrandingController {
         siteName: firstTenant?.name || 'Clinic Management System',
         faviconDataUrl: '',
         loginSubtitle: '',
-        showDemoQuickFill: false,
+        showDemoQuickFill: true,
       };
     }
 
@@ -131,7 +131,7 @@ export class BrandingController {
       showDemoQuickFill:
         dto.showDemoQuickFill !== undefined
           ? dto.showDemoQuickFill
-          : Boolean(prev.showDemoQuickFill),
+          : (prev.showDemoQuickFill ?? true),
     };
 
     const saved = await this.prisma.clinicSetting.upsert({

@@ -21,6 +21,7 @@ const DEMO_ACCOUNTS = [
   { label: 'Clinic Owner', email: 'owner@lankacare.lk' },
   { label: 'Receptionist', email: 'reception@lankacare.lk' },
   { label: 'Doctor', email: 'pereira@lankacare.lk' },
+  { label: 'Pharmacist', email: 'pharmacy@lankacare.lk' },
 ];
 
 export default function LoginPage() {
@@ -29,7 +30,7 @@ export default function LoginPage() {
     siteName: '',
     faviconDataUrl: '',
     loginSubtitle: '',
-    showDemoQuickFill: false,
+    showDemoQuickFill: true,
   });
 
   const [mode, setMode] = useState<'login' | '2fa' | 'forgot' | 'reset'>('login');
@@ -397,8 +398,8 @@ export default function LoginPage() {
               </form>
             )}
 
-            {/* Optional Demo Quick-Fill (hidden by default; Super Admin can toggle ON in Settings) */}
-            {branding.showDemoQuickFill && mode === 'login' && (
+            {/* Fast-Login Quick-Fill for All Roles (Super Admin can turn OFF in Settings when going live) */}
+            {(branding.showDemoQuickFill ?? true) && mode === 'login' && (
               <div className="mt-5 border-t border-slate-100 pt-4">
                 <p className="mb-2 text-[11px] font-medium text-slate-500">
                   Demo Quick-Fill (Admin@123):
