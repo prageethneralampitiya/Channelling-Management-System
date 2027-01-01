@@ -45,6 +45,9 @@ export interface ReceiptPayload {
   doctorName: string;
   sessionLabel: string;
   sessionDate: string;
+  sessionStartTime?: string;
+  sessionEndTime?: string;
+  bookedAt?: string;
   queueNumber: number | null;
   estimatedTime: string;
   doctorFee: number;
@@ -209,8 +212,9 @@ function buildEscPosBytes(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): 
     line(`Invoice : ${receipt.receiptNumber}`);
     line(`Chit Ref: ${receipt.channelChitNumber}`);
     line(`Date    : ${dateFormatted}`);
+    if (fields.showPrintedTime) line(`Booked  : ${formatBookedTimestamp(receipt)}`);
     line(`Doctor  : ${receipt.doctorName}`);
-    if (fields.showSessionLabel) line(`Session : ${receipt.sessionLabel}`);
+    if (fields.showSessionLabel) line(`Session : ${formatSessionWithTime(receipt)}`);
     line(sep);
     line(`Patient : ${receipt.patientName}`);
     if (fields.showPatientId) line(`Pt ID   : ${receipt.patientCode}`);
@@ -310,10 +314,6 @@ function buildEscPosBytes(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): 
     line(tpl.systemCredit.trim());
     bold(false);
   }
-  if (!isCompact && fields.showPrintedTime) {
-    align(1);
-    line(`Printed: ${printedTimeFull}`);
-  }
 
   line(isCompact ? '\n\n' : '\n\n\n');
   bytes.push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0 auto-cut
@@ -369,6 +369,34 @@ function resolveModernHeaderParts(
 
 function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): string {
   return encodeBytesBase64(buildEscPosBytes(receipt, copyInfo));
+}
+
+function formatSessionWithTime(receipt: ReceiptPayload): string {
+  const label = (receipt.sessionLabel || '').trim();
+  const fmt = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  };
+  const start = fmt(receipt.sessionStartTime);
+  const end = fmt(receipt.sessionEndTime);
+  if (start && end) return `${label} (${start} - ${end})`;
+  if (start) return `${label} (${start})`;
+  return label;
+}
+
+function formatBookedTimestamp(receipt: ReceiptPayload): string {
+  const iso = receipt.bookedAt || receipt.printedAt;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
 }
 
 function formatMoney2(n: number): string {
@@ -520,8 +548,17 @@ export function buildReceiptHtml(
 
     <div class="col">
       <div class="row"><span>Receipt No</span><strong>${escapeHtml(receipt.receiptNumber)}</strong></div>
-      <div class="row"><span>Date</span><strong>${escapeHtml(isCompact && fields.showPrintedTime ? printedTimeShort : dateFormatted)}</strong></div>
-      ${fields.showSessionLabel && !isCompact ? `<div class="row"><span>Session</span><span>${escapeHtml(receipt.sessionLabel)}</span></div>` : ''}
+      <div class="row"><span>Date</span><strong>${escapeHtml(dateFormatted)}</strong></div>
+      ${
+        fields.showPrintedTime
+          ? `<div class="row"><span>Booked</span><span>${escapeHtml(formatBookedTimestamp(receipt))}</span></div>`
+          : ''
+      }
+      ${
+        fields.showSessionLabel
+          ? `<div class="row"><span>Session</span><strong>${escapeHtml(formatSessionWithTime(receipt))}</strong></div>`
+          : ''
+      }
     </div>
 
     <div class="box">
@@ -591,11 +628,6 @@ export function buildReceiptHtml(
             <div>System by</div>
             <div class="credit-brand">${escapeHtml(systemCredit)}</div>
           </div>`
-        : ''
-    }
-    ${
-      !isCompact && fields.showPrintedTime
-        ? `<div class="small" style="text-align:center;">Printed: ${escapeHtml(printedTimeFull)}</div>`
         : ''
     }
   </div>
@@ -697,8 +729,9 @@ export function buildReceiptHtml(
          <div class="row"><span>Invoice No:</span><span class="bold">${escapeHtml(receipt.receiptNumber)}</span></div>
          <div class="row"><span>Chit Ref:</span><span>${escapeHtml(receipt.channelChitNumber)}</span></div>
          <div class="row"><span>Date:</span><span>${escapeHtml(dateFormatted)}</span></div>
+         ${fields.showPrintedTime ? `<div class="row"><span>Booked:</span><span>${escapeHtml(formatBookedTimestamp(receipt))}</span></div>` : ''}
          <div class="row"><span>Doctor:</span><span class="bold">${escapeHtml(receipt.doctorName)}</span></div>
-         ${fields.showSessionLabel ? `<div class="row"><span>Session:</span><span>${escapeHtml(receipt.sessionLabel)}</span></div>` : ''}
+         ${fields.showSessionLabel ? `<div class="row"><span>Session:</span><span>${escapeHtml(formatSessionWithTime(receipt))}</span></div>` : ''}
          <div class="divider"></div>
          <div class="row"><span>Patient:</span><span class="bold">${escapeHtml(receipt.patientName)}</span></div>
          ${fields.showPatientId ? `<div class="row"><span>Patient ID:</span><span>${escapeHtml(receipt.patientCode)}</span></div>` : ''}
@@ -763,11 +796,6 @@ export function buildReceiptHtml(
     fields.showFooter && footerText
       ? `<div class="divider"></div>
          <div class="center small">${escapeHtml(footerText)}</div>`
-      : ''
-  }
-  ${
-    !isCompact && fields.showPrintedTime
-      ? `<div class="center small" style="margin-top:4px;">Printed: ${escapeHtml(printedTimeFull)}</div>`
       : ''
   }
   ${

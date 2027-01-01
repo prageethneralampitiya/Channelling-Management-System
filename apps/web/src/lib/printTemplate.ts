@@ -35,7 +35,7 @@ export interface PrintTemplateConfig {
 export const DEFAULT_CUSTOMER_FIELDS: PrintCopyFieldFlags = {
   showBranchAddress: false,
   showPhone: true,
-  showSessionLabel: false,
+  showSessionLabel: true,
   showPatientId: false,
   showPatientMobile: true,
   showQueueBox: true,
@@ -45,7 +45,7 @@ export const DEFAULT_CUSTOMER_FIELDS: PrintCopyFieldFlags = {
   showQrOnChit: true,
   showQrOnReceipt: false,
   showFooter: true,
-  showPrintedTime: false,
+  showPrintedTime: true,
 };
 
 export const DEFAULT_OFFICE_FIELDS: PrintCopyFieldFlags = {
@@ -83,7 +83,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
 export const PRINT_FIELD_OPTIONS: { key: keyof PrintCopyFieldFlags; label: string }[] = [
   { key: 'showBranchAddress', label: 'Branch Address' },
   { key: 'showPhone', label: 'Clinic Phone' },
-  { key: 'showSessionLabel', label: 'Session Name (Morning/Evening)' },
+  { key: 'showSessionLabel', label: 'Session & Time (e.g. Evening 5–8 PM)' },
   { key: 'showPatientId', label: 'Patient ID (PAT-...)' },
   { key: 'showPatientMobile', label: 'Patient Mobile' },
   { key: 'showQueueBox', label: 'Queue Number (#)' },
@@ -93,7 +93,7 @@ export const PRINT_FIELD_OPTIONS: { key: keyof PrintCopyFieldFlags; label: strin
   { key: 'showQrOnChit', label: 'QR Code on Chit' },
   { key: 'showQrOnReceipt', label: 'QR Code on Receipt' },
   { key: 'showFooter', label: 'Footer Message' },
-  { key: 'showPrintedTime', label: 'Printed Date & Time' },
+  { key: 'showPrintedTime', label: 'Booked Time (after Date)' },
 ];
 
 export function mergePrintTemplate(raw?: Partial<PrintTemplateConfig> | null): PrintTemplateConfig {
