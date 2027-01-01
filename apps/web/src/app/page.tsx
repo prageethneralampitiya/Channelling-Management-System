@@ -890,34 +890,23 @@ export default function PatientBookingPortal() {
                             </span>
                           </div>
 
-                          {/* Row 3: Slots, Payment Policy, and Selection Pill */}
-                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
-                                {remaining} / {s.maxPatients} slots left
-                              </span>
-                              {s.onlinePaymentPolicy && POLICY_BADGE[s.onlinePaymentPolicy] && (
-                                <span
-                                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${POLICY_BADGE[s.onlinePaymentPolicy].className}`}
-                                >
-                                  {POLICY_BADGE[s.onlinePaymentPolicy].label}
-                                </span>
-                              )}
-                              {s.delayMinutes && s.delayMinutes > 0 ? (
-                                <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
-                                  Delayed ~{s.delayMinutes}m
-                                </span>
-                              ) : null}
-                            </div>
-                            <span
-                              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
-                                isSelected
-                                  ? 'bg-teal-600 text-white'
-                                  : 'bg-teal-50 text-teal-700'
-                              }`}
-                            >
-                              {isSelected ? 'Selected ✓ (Tap to clear)' : 'Select →'}
+                          {/* Row 3: Slots & Payment Policy */}
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+                              {remaining} / {s.maxPatients} slots left
                             </span>
+                            {s.onlinePaymentPolicy && POLICY_BADGE[s.onlinePaymentPolicy] && (
+                              <span
+                                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${POLICY_BADGE[s.onlinePaymentPolicy].className}`}
+                              >
+                                {POLICY_BADGE[s.onlinePaymentPolicy].label}
+                              </span>
+                            )}
+                            {s.delayMinutes && s.delayMinutes > 0 ? (
+                              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+                                Delayed ~{s.delayMinutes}m
+                              </span>
+                            ) : null}
                           </div>
                         </div>
                       );
