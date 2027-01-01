@@ -168,6 +168,7 @@ function ReceptionPortalContent() {
   // Queue collection & modals
   const [collectMethod, setCollectMethod] = useState<'CASH' | 'CARD' | 'BANK_TRANSFER'>('CASH');
   const [collectingId, setCollectingId] = useState<string | null>(null);
+  const [refundingId, setRefundingId] = useState<string | null>(null);
   const [showDirectory, setShowDirectory] = useState(false);
   const [lastAppointmentId, setLastAppointmentId] = useState<string | null>(null);
   const [lastAppointmentPaid, setLastAppointmentPaid] = useState(false);
@@ -966,6 +967,40 @@ function ReceptionPortalContent() {
     }
   }
 
+  async function handleRefundPayment(
+    paymentId: string,
+    refundableAmount: number,
+    queueNumber: number,
+    patientNameLabel: string,
+  ) {
+    const reason = window.prompt(
+      `Refund LKR ${refundableAmount.toLocaleString()} for Queue #${queueNumber} (${patientNameLabel})?\nEnter refund reason:`,
+      'Patient requested refund',
+    );
+    if (!reason || !reason.trim()) return;
+    setRefundingId(paymentId);
+    setError('');
+    try {
+      await apiFetch('/payments/refund', {
+        method: 'POST',
+        body: JSON.stringify({
+          paymentId,
+          amount: refundableAmount,
+          reason: reason.trim(),
+        }),
+      });
+      setMessage(
+        `Refunded LKR ${refundableAmount.toLocaleString()} for Queue #${queueNumber} (${patientNameLabel}) — marked as REFUNDED.`,
+      );
+      await loadQueue(selectedSessionId);
+      await loadDashboard();
+    } catch (err: any) {
+      setError(err.message || 'Failed to process refund');
+    } finally {
+      setRefundingId(null);
+    }
+  }
+
   async function handleCollectPayment(
     appointmentId: string,
     queueNumber: number,
@@ -1726,6 +1761,14 @@ function ReceptionPortalContent() {
                     const refundedPayment = (entry.appointment.payments || []).find(
                       (p: any) => p.status === 'REFUNDED',
                     );
+                    const latestPayment = settledPayments[0] || null;
+                    const latestRefundedSoFar = (latestPayment?.refunds || []).reduce(
+                      (s: number, r: any) => s + Number(r.amount),
+                      0,
+                    );
+                    const refundableAmount = latestPayment
+                      ? Math.max(0, Number(latestPayment.amount) - latestRefundedSoFar)
+                      : 0;
                     const isPaid = totalPaid > 0 && balanceDue <= 0;
                     const isPartial = totalPaid > 0 && balanceDue > 0;
                     const isRefunded = Boolean(refundedPayment) && totalPaid === 0;
@@ -1776,7 +1819,7 @@ function ReceptionPortalContent() {
                                 Bal LKR {balanceDue.toLocaleString()}
                               </span>
                             ) : isRefunded ? (
-                              <span className="inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                                 REFUNDED
                               </span>
                             ) : (
@@ -1823,19 +1866,22 @@ function ReceptionPortalContent() {
                               <Receipt className="h-3.5 w-3.5" /> Receipt
                             </button>
                           )}
-                          {entry.status === 'WAITING' && (
+                          {latestPayment && refundableAmount > 0 && !isRefunded && (
                             <button
                               type="button"
+                              disabled={refundingId === latestPayment.id}
                               onClick={() =>
-                                reorderQueueEntry(
-                                  entry.id,
-                                  1,
-                                  `Queue #${entry.queueNumber} moved to top priority.`,
+                                handleRefundPayment(
+                                  latestPayment.id,
+                                  refundableAmount,
+                                  entry.queueNumber,
+                                  entry.patient.fullName,
                                 )
                               }
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700"
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 disabled:opacity-50"
                             >
-                              <ArrowUp className="h-3.5 w-3.5" /> Priority
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              {refundingId === latestPayment.id ? 'Refunding...' : 'Refund'}
                             </button>
                           )}
                           {entry.status === 'SKIPPED' && isPaid && (
@@ -1907,6 +1953,14 @@ function ReceptionPortalContent() {
                         const refundedPayment = (entry.appointment.payments || []).find(
                           (p: any) => p.status === 'REFUNDED',
                         );
+                        const latestPayment = settledPayments[0] || null;
+                        const latestRefundedSoFar = (latestPayment?.refunds || []).reduce(
+                          (s: number, r: any) => s + Number(r.amount),
+                          0,
+                        );
+                        const refundableAmount = latestPayment
+                          ? Math.max(0, Number(latestPayment.amount) - latestRefundedSoFar)
+                          : 0;
                         const isPaid = totalPaid > 0 && balanceDue <= 0;
                         const isPartial = totalPaid > 0 && balanceDue > 0;
                         const isRefunded = Boolean(refundedPayment) && totalPaid === 0;
@@ -1966,7 +2020,7 @@ function ReceptionPortalContent() {
                                   </div>
                                 </div>
                               ) : isRefunded ? (
-                                <span className="inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
                                   REFUNDED
                                 </span>
                               ) : (
@@ -2014,39 +2068,24 @@ function ReceptionPortalContent() {
                                     <Receipt className="h-3 w-3" /> Receipt
                                   </button>
                                 )}
-                                {entry.status === 'WAITING' && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        reorderQueueEntry(
-                                          entry.id,
-                                          1,
-                                          `Queue #${entry.queueNumber} moved to top priority.`,
-                                        )
-                                      }
-                                      className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
-                                      title="Move to top priority"
-                                    >
-                                      <ArrowUp className="h-3 w-3" /> Priority
-                                    </button>
-                                    {entry.manualOrder !== null && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          reorderQueueEntry(
-                                            entry.id,
-                                            null,
-                                            `Queue #${entry.queueNumber} restored to normal order.`,
-                                          )
-                                        }
-                                        className="inline-flex items-center rounded-md border border-[#e2e8f0] bg-white px-1.5 py-1 text-[11px] text-[#475569] hover:bg-[#f8fafc]"
-                                        title="Reset queue order"
-                                      >
-                                        <RotateCcw className="h-3 w-3" />
-                                      </button>
-                                    )}
-                                  </>
+                                {latestPayment && refundableAmount > 0 && !isRefunded && (
+                                  <button
+                                    type="button"
+                                    disabled={refundingId === latestPayment.id}
+                                    onClick={() =>
+                                      handleRefundPayment(
+                                        latestPayment.id,
+                                        refundableAmount,
+                                        entry.queueNumber,
+                                        entry.patient.fullName,
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                                    title="Refund payment"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    {refundingId === latestPayment.id ? 'Refunding...' : 'Refund'}
+                                  </button>
                                 )}
                                 {entry.status === 'SKIPPED' && isPaid && (
                                   <button

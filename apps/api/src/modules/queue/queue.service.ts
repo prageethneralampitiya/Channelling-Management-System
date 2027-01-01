@@ -60,7 +60,15 @@ export class QueueService {
             clinicServiceFee: true,
             discountAmount: true,
             totalPayable: true,
-            payments: { select: { amount: true, status: true, method: true } },
+            payments: {
+              select: {
+                id: true,
+                amount: true,
+                status: true,
+                method: true,
+                refunds: { select: { amount: true } },
+              },
+            },
           },
         },
       },

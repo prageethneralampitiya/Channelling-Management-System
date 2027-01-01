@@ -815,8 +815,7 @@ export class PaymentsController {
     return payment;
   }
 
-  @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.CASHIER)
-  @RequirePermissions('payments.refund')
+  @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST, RoleCode.CASHIER)
   @Post('refund')
   async refund(@CurrentUser() user: AuthUser, @Body() dto: RefundPaymentDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -824,7 +823,13 @@ export class PaymentsController {
       where: { id: dto.paymentId, tenantId },
       include: {
         refunds: true,
-        appointment: { select: { sessionId: true } },
+        appointment: {
+          select: {
+            id: true,
+            sessionId: true,
+            queueEntry: { select: { id: true, status: true } },
+          },
+        },
       },
     });
     if (!payment) throw new NotFoundException('Payment not found');
@@ -865,6 +870,23 @@ export class PaymentsController {
           where: { id: payment.id },
           data: { status: PaymentStatus.REFUNDED },
         });
+        // If patient has not been consulted yet, remove from active clinic queue on full refund
+        const qe = payment.appointment.queueEntry;
+        if (
+          qe &&
+          (qe.status === QueueStatus.WAITING ||
+            qe.status === QueueStatus.BOOKED ||
+            qe.status === QueueStatus.SKIPPED)
+        ) {
+          await tx.queueEntry.update({
+            where: { id: qe.id },
+            data: { status: QueueStatus.CANCELLED },
+          });
+          await tx.appointment.update({
+            where: { id: payment.appointment.id },
+            data: { status: AppointmentStatus.CANCELLED },
+          });
+        }
       }
 
       await tx.auditLog.create({
