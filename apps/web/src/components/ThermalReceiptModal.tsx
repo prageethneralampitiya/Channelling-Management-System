@@ -212,9 +212,9 @@ function buildEscPosBytes(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): 
     line(`Invoice : ${receipt.receiptNumber}`);
     line(`Chit Ref: ${receipt.channelChitNumber}`);
     line(`Date    : ${dateFormatted}`);
-    if (fields.showPrintedTime) line(`Booked  : ${formatBookedTimestamp(receipt)}`);
+    if (fields.showPrintedTime) line(`Booked  : ${formatBookedTimeOnly(receipt)}`);
     line(`Doctor  : ${receipt.doctorName}`);
-    if (fields.showSessionLabel) line(`Session : ${formatSessionWithTime(receipt)}`);
+    if (fields.showSessionLabel) line(`Time    : ${formatSessionTimeRangeOnly(receipt)}`);
     line(sep);
     line(`Patient : ${receipt.patientName}`);
     if (fields.showPatientId) line(`Pt ID   : ${receipt.patientCode}`);
@@ -371,28 +371,25 @@ function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo):
   return encodeBytesBase64(buildEscPosBytes(receipt, copyInfo));
 }
 
-function formatSessionWithTime(receipt: ReceiptPayload): string {
-  const label = (receipt.sessionLabel || '').trim();
+function formatSessionTimeRangeOnly(receipt: ReceiptPayload): string {
   const fmt = (iso?: string) => {
     if (!iso) return '';
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
   };
   const start = fmt(receipt.sessionStartTime);
   const end = fmt(receipt.sessionEndTime);
-  if (start && end) return `${label} (${start} - ${end})`;
-  if (start) return `${label} (${start})`;
-  return label;
+  if (start && end) return `${start} - ${end}`;
+  if (start) return start;
+  return (receipt.sessionLabel || '').trim();
 }
 
-function formatBookedTimestamp(receipt: ReceiptPayload): string {
+function formatBookedTimeOnly(receipt: ReceiptPayload): string {
   const iso = receipt.bookedAt || receipt.printedAt;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleString('en-GB', {
-    day: '2-digit',
-    month: 'short',
+  return d.toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,
@@ -551,12 +548,12 @@ export function buildReceiptHtml(
       <div class="row"><span>Date</span><strong>${escapeHtml(dateFormatted)}</strong></div>
       ${
         fields.showPrintedTime
-          ? `<div class="row"><span>Booked</span><span>${escapeHtml(formatBookedTimestamp(receipt))}</span></div>`
+          ? `<div class="row"><span>Booked</span><span>${escapeHtml(formatBookedTimeOnly(receipt))}</span></div>`
           : ''
       }
       ${
         fields.showSessionLabel
-          ? `<div class="row"><span>Session</span><strong>${escapeHtml(formatSessionWithTime(receipt))}</strong></div>`
+          ? `<div class="row"><span>Session Time</span><strong>${escapeHtml(formatSessionTimeRangeOnly(receipt))}</strong></div>`
           : ''
       }
     </div>
@@ -729,9 +726,9 @@ export function buildReceiptHtml(
          <div class="row"><span>Invoice No:</span><span class="bold">${escapeHtml(receipt.receiptNumber)}</span></div>
          <div class="row"><span>Chit Ref:</span><span>${escapeHtml(receipt.channelChitNumber)}</span></div>
          <div class="row"><span>Date:</span><span>${escapeHtml(dateFormatted)}</span></div>
-         ${fields.showPrintedTime ? `<div class="row"><span>Booked:</span><span>${escapeHtml(formatBookedTimestamp(receipt))}</span></div>` : ''}
+         ${fields.showPrintedTime ? `<div class="row"><span>Booked:</span><span>${escapeHtml(formatBookedTimeOnly(receipt))}</span></div>` : ''}
          <div class="row"><span>Doctor:</span><span class="bold">${escapeHtml(receipt.doctorName)}</span></div>
-         ${fields.showSessionLabel ? `<div class="row"><span>Session:</span><span>${escapeHtml(formatSessionWithTime(receipt))}</span></div>` : ''}
+         ${fields.showSessionLabel ? `<div class="row"><span>Session Time:</span><span>${escapeHtml(formatSessionTimeRangeOnly(receipt))}</span></div>` : ''}
          <div class="divider"></div>
          <div class="row"><span>Patient:</span><span class="bold">${escapeHtml(receipt.patientName)}</span></div>
          ${fields.showPatientId ? `<div class="row"><span>Patient ID:</span><span>${escapeHtml(receipt.patientCode)}</span></div>` : ''}
