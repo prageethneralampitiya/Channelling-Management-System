@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/co
 import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { BookingSource, PaymentMethod, RoleCode } from '@prisma/client';
 import { AppointmentsService } from './appointments.service';
+import { SmsService } from '../sms/sms.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -57,6 +58,14 @@ class CancelAppointmentDto {
   reason?: string;
 }
 
+class SendOnlineOtpDto {
+  @IsString()
+  sessionId!: string;
+
+  @IsString()
+  patientMobile!: string;
+}
+
 class PublicOnlineBookingDto {
   @IsString()
   sessionId!: string;
@@ -66,12 +75,21 @@ class PublicOnlineBookingDto {
 
   @IsString()
   patientMobile!: string;
+
+  @IsOptional()
+  @IsString()
+  otpToken?: string;
+
+  @IsOptional()
+  @IsString()
+  otpCode?: string;
 }
 
 @Controller('appointments')
 export class AppointmentsController {
   constructor(
     private readonly appointmentsService: AppointmentsService,
+    private readonly smsService: SmsService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -83,9 +101,33 @@ export class AppointmentsController {
   }
 
   @UseGuards(RateLimitGuard)
+  @RateLimit(10, 60)
+  @Post('public/otp/send')
+  sendPublicBookingOtp(@Body() dto: SendOnlineOtpDto) {
+    return this.smsService.sendOnlineBookingOtp(dto.sessionId, dto.patientMobile);
+  }
+
+  @UseGuards(RateLimitGuard)
   @RateLimit(15, 60)
   @Post('public/book')
-  bookOnline(@Body() dto: PublicOnlineBookingDto) {
+  async bookOnline(@Body() dto: PublicOnlineBookingDto) {
+    // Enforce mobile OTP verification if clinic has Online OTP enabled (default ON)
+    const session = await this.prisma.doctorSession.findUnique({
+      where: { id: dto.sessionId },
+      select: { tenantId: true },
+    });
+    if (session) {
+      const smsConfig = await this.smsService.getGatewayConfig(session.tenantId);
+      if (smsConfig.requireOnlineOtp) {
+        this.smsService.verifyOnlineBookingOtp({
+          sessionId: dto.sessionId,
+          patientMobile: dto.patientMobile,
+          otpToken: dto.otpToken,
+          otpCode: dto.otpCode,
+        });
+      }
+    }
+
     return this.appointmentsService.createBooking(null, {
       sessionId: dto.sessionId,
       patientName: dto.patientName,

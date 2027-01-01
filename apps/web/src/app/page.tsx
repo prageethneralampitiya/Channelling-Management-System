@@ -122,6 +122,12 @@ export default function PatientBookingPortal() {
   const [selectedSession, setSelectedSession] = useState<PublicSession | null>(null);
   const [patientName, setPatientName] = useState('');
   const [patientMobile, setPatientMobile] = useState('');
+  const [otpToken, setOtpToken] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSentTo, setOtpSentTo] = useState('');
+  const [otpDemoCode, setOtpDemoCode] = useState('');
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [otpCooldown, setOtpCooldown] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<any>(null);
@@ -146,6 +152,22 @@ export default function PatientBookingPortal() {
     fetchSessions();
   }, []);
 
+  // Reset OTP when user switches doctor session
+  useEffect(() => {
+    setOtpToken('');
+    setOtpCode('');
+    setOtpSentTo('');
+    setOtpDemoCode('');
+    setError('');
+  }, [selectedSession?.id]);
+
+  // Resend OTP cooldown timer
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const t = window.setTimeout(() => setOtpCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [otpCooldown]);
+
   const branches = useMemo(() => {
     const map = new Map<string, { id: string; name: string }>();
     sessions.forEach((s) => map.set(s.branch.id, s.branch));
@@ -166,9 +188,55 @@ export default function PatientBookingPortal() {
     });
   }, [sessions, searchQuery, branchFilter]);
 
+  async function handleSendOtp() {
+    if (!selectedSession) return;
+    if (!patientName.trim()) {
+      setError('Please enter your full name first.');
+      return;
+    }
+    if (!patientMobile.trim() || patientMobile.replace(/\D/g, '').length < 9) {
+      setError('Please enter a valid mobile number (e.g. 077 123 4567).');
+      return;
+    }
+    setSendingOtp(true);
+    setError('');
+    try {
+      const res = await apiFetch<{
+        otpToken: string;
+        expiresInSeconds: number;
+        maskedMobile: string;
+        deliveryMode: 'LIVE' | 'DEMO';
+        demoOtp?: string;
+      }>('/appointments/public/otp/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: selectedSession.id,
+          patientMobile: patientMobile.trim(),
+        }),
+      });
+      setOtpToken(res.otpToken);
+      setOtpSentTo(res.maskedMobile);
+      setOtpDemoCode(res.demoOtp || '');
+      setOtpCode('');
+      setOtpCooldown(45);
+    } catch (err: any) {
+      setError(err.message || 'Could not send OTP code');
+    } finally {
+      setSendingOtp(false);
+    }
+  }
+
   async function handleBook(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedSession) return;
+    if (!otpToken) {
+      await handleSendOtp();
+      return;
+    }
+    if (otpCode.trim().length < 6) {
+      setError('Please enter the 6-digit OTP code sent to your mobile.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     try {
@@ -176,13 +244,19 @@ export default function PatientBookingPortal() {
         method: 'POST',
         body: JSON.stringify({
           sessionId: selectedSession.id,
-          patientName,
-          patientMobile,
+          patientName: patientName.trim(),
+          patientMobile: patientMobile.trim(),
+          otpToken,
+          otpCode: otpCode.trim(),
         }),
       });
       setConfirmation(res);
       setPatientName('');
       setPatientMobile('');
+      setOtpToken('');
+      setOtpCode('');
+      setOtpSentTo('');
+      setOtpDemoCode('');
       await fetchSessions();
     } catch (err: any) {
       setError(err.message || 'Booking failed');
@@ -837,23 +911,86 @@ export default function PatientBookingPortal() {
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-slate-700">
-                          Mobile Number
+                          Mobile Number (for OTP &amp; Chit SMS)
                         </label>
                         <input
                           required
+                          disabled={Boolean(otpToken)}
                           value={patientMobile}
                           onChange={(e) => setPatientMobile(e.target.value)}
                           placeholder="077 123 4567"
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100"
                         />
                       </div>
+
+                      {otpToken && (
+                        <div className="space-y-2.5 rounded-xl border border-teal-200 bg-teal-50/60 p-3.5">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-teal-900">
+                              OTP sent to {otpSentTo}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOtpToken('');
+                                setOtpCode('');
+                                setOtpDemoCode('');
+                                setError('');
+                              }}
+                              className="font-semibold text-slate-500 underline hover:text-slate-800"
+                            >
+                              Change number
+                            </button>
+                          </div>
+                          {otpDemoCode && (
+                            <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] text-indigo-900">
+                              SMS Gateway is in <strong>Demo Mode</strong>. Test OTP code:{' '}
+                              <span className="font-mono font-bold">{otpDemoCode}</span>
+                            </div>
+                          )}
+                          <div>
+                            <label className="block text-xs font-medium text-slate-700">
+                              Enter 6-Digit Verification Code
+                            </label>
+                            <input
+                              required
+                              inputMode="numeric"
+                              maxLength={6}
+                              value={otpCode}
+                              onChange={(e) =>
+                                setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                              }
+                              placeholder="123456"
+                              className="mt-1 w-full rounded-lg border border-teal-300 bg-white px-3 py-2 text-center font-mono text-lg font-bold tracking-[0.35em] focus:border-teal-600 focus:outline-none"
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-slate-600">
+                            <span>Code expires in 5 minutes</span>
+                            <button
+                              type="button"
+                              disabled={otpCooldown > 0 || sendingOtp}
+                              onClick={() => void handleSendOtp()}
+                              className="font-semibold text-teal-700 hover:underline disabled:text-slate-400 disabled:no-underline"
+                            >
+                              {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       {error && <p className="text-xs font-medium text-red-600">{error}</p>}
                       <button
                         type="submit"
-                        disabled={submitting}
+                        disabled={submitting || sendingOtp}
                         className="w-full rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
                       >
-                        {submitting ? 'Reserving Slot...' : 'Confirm & Get Queue Number'}
+                        {!otpToken
+                          ? sendingOtp
+                            ? 'Sending OTP...'
+                            : 'Send OTP Verification Code'
+                          : submitting
+                            ? 'Verifying & Booking...'
+                            : 'Verify OTP & Confirm Booking'}
                       </button>
                     </form>
                   )}

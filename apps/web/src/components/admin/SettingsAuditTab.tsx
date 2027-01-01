@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { History, Plus, Printer, Settings, Trash2 } from 'lucide-react';
+import { History, MessageSquare, Plus, Printer, Send, Settings, Trash2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
 interface Props {
@@ -21,6 +21,23 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
   const [settingKey, setSettingKey] = useState('');
   const [settingValue, setSettingValue] = useState('');
 
+  // SMS Gateway state
+  const [smsForm, setSmsForm] = useState({
+    provider: 'DEMO',
+    enabled: true,
+    sendOnBooking: true,
+    requireOnlineOtp: true,
+    senderId: 'ClinicCMS',
+    apiKey: '',
+    userId: '',
+    endpointUrl: '',
+  });
+  const [smsHasKey, setSmsHasKey] = useState(false);
+  const [smsLogs, setSmsLogs] = useState<any[]>([]);
+  const [smsSaving, setSmsSaving] = useState(false);
+  const [testSmsMobile, setTestSmsMobile] = useState('');
+  const [sendingTestSms, setSendingTestSms] = useState(false);
+
   const [printerForm, setPrinterForm] = useState({
     branchId: '',
     name: 'Front Desk 80mm',
@@ -31,10 +48,11 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
 
   async function loadSettings() {
     try {
-      const [s, p, b] = await Promise.all([
+      const [s, p, b, smsData] = await Promise.all([
         apiFetch<any[]>('/admin/settings'),
         apiFetch<any[]>('/admin/printers'),
         apiFetch<any[]>('/branches'),
+        apiFetch<{ config: any; logs: any[] }>('/sms/config').catch(() => null),
       ]);
       setSettings(s);
       setPrinters(p);
@@ -42,8 +60,69 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
       if (b.length > 0 && !printerForm.branchId) {
         setPrinterForm((prev) => ({ ...prev, branchId: b[0].id }));
       }
+      if (smsData?.config) {
+        setSmsForm({
+          provider: smsData.config.provider || 'DEMO',
+          enabled: smsData.config.enabled ?? true,
+          sendOnBooking: smsData.config.sendOnBooking ?? true,
+          requireOnlineOtp: smsData.config.requireOnlineOtp ?? true,
+          senderId: smsData.config.senderId || 'ClinicCMS',
+          apiKey: '',
+          userId: smsData.config.userId || '',
+          endpointUrl: smsData.config.endpointUrl || '',
+        });
+        setSmsHasKey(Boolean(smsData.config.hasApiKey));
+        setSmsLogs(smsData.logs || []);
+      }
     } catch (err: any) {
       setError(err.message || 'Failed to load settings');
+    }
+  }
+
+  async function saveSmsConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setSmsSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await apiFetch('/sms/config', {
+        method: 'PUT',
+        body: JSON.stringify(smsForm),
+      });
+      setSuccess('SMS Gateway & OTP configuration saved.');
+      await loadSettings();
+    } catch (err: any) {
+      setError(err.message || 'Failed to save SMS gateway config');
+    } finally {
+      setSmsSaving(false);
+    }
+  }
+
+  async function handleSendTestSms(e: React.FormEvent) {
+    e.preventDefault();
+    if (!testSmsMobile.trim()) return;
+    setSendingTestSms(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await apiFetch<{ ok: boolean; mode: string; error?: string }>('/sms/test', {
+        method: 'POST',
+        body: JSON.stringify({ to: testSmsMobile.trim() }),
+      });
+      if (res.ok) {
+        setSuccess(
+          res.mode === 'LIVE'
+            ? `Live test SMS sent to ${testSmsMobile.trim()}!`
+            : `Demo test SMS logged for ${testSmsMobile.trim()} (configure a live provider API key above to send real SMS).`,
+        );
+      } else {
+        setError(res.error || 'Test SMS failed');
+      }
+      await loadSettings();
+    } catch (err: any) {
+      setError(err.message || 'Failed to send test SMS');
+    } finally {
+      setSendingTestSms(false);
     }
   }
 
@@ -219,6 +298,194 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
           {success}
         </div>
       )}
+
+      {/* SMS Gateway & Online Booking OTP */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+            <MessageSquare className="h-5 w-5 text-teal-600" /> SMS Gateway &amp; Mobile OTP
+          </h2>
+          <p className="text-xs text-slate-500">
+            Send automatic chit registration SMS on every booking and require mobile OTP
+            verification for online bookings. Supports Text.lk, Notify.lk, Twilio, or any custom
+            HTTP SMS gateway.
+          </p>
+        </div>
+
+        <form onSubmit={saveSmsConfig} className="space-y-4 text-xs">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="block font-semibold text-slate-700">SMS Provider</label>
+              <select
+                value={smsForm.provider}
+                onChange={(e) => setSmsForm({ ...smsForm, provider: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+              >
+                <option value="DEMO">Demo / Test Mode (No API Key)</option>
+                <option value="TEXT_LK">Text.lk (Sri Lanka)</option>
+                <option value="NOTIFY_LK">Notify.lk (Sri Lanka)</option>
+                <option value="TWILIO">Twilio</option>
+                <option value="CUSTOM_WEBHOOK">Custom HTTP Gateway</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700">Sender ID</label>
+              <input
+                value={smsForm.senderId}
+                onChange={(e) => setSmsForm({ ...smsForm, senderId: e.target.value })}
+                placeholder="e.g. SethsaMed"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700">
+                API Key / Bearer Token {smsHasKey ? '(Saved)' : ''}
+              </label>
+              <input
+                type="password"
+                value={smsForm.apiKey}
+                onChange={(e) => setSmsForm({ ...smsForm, apiKey: e.target.value })}
+                placeholder={smsHasKey ? 'Leave blank to keep saved key' : 'Enter API Key / Token'}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+              />
+            </div>
+            {(smsForm.provider === 'NOTIFY_LK' || smsForm.provider === 'TWILIO') && (
+              <div>
+                <label className="block font-semibold text-slate-700">
+                  {smsForm.provider === 'NOTIFY_LK' ? 'Notify.lk User ID' : 'Twilio Account SID'}
+                </label>
+                <input
+                  value={smsForm.userId}
+                  onChange={(e) => setSmsForm({ ...smsForm, userId: e.target.value })}
+                  placeholder={smsForm.provider === 'NOTIFY_LK' ? 'e.g. 12345' : 'ACxxxxxxxx'}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+            )}
+            {smsForm.provider === 'CUSTOM_WEBHOOK' && (
+              <div>
+                <label className="block font-semibold text-slate-700">Gateway Endpoint URL</label>
+                <input
+                  value={smsForm.endpointUrl}
+                  onChange={(e) => setSmsForm({ ...smsForm, endpointUrl: e.target.value })}
+                  placeholder="https://sms.example.lk/api/send"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-5 pt-1">
+            <label className="flex items-center gap-2 font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={smsForm.enabled}
+                onChange={(e) => setSmsForm({ ...smsForm, enabled: e.target.checked })}
+                className="accent-teal-600"
+              />
+              Enable SMS Gateway
+            </label>
+            <label className="flex items-center gap-2 font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={smsForm.sendOnBooking}
+                onChange={(e) => setSmsForm({ ...smsForm, sendOnBooking: e.target.checked })}
+                className="accent-teal-600"
+              />
+              Send Chit Registration SMS on Booking
+            </label>
+            <label className="flex items-center gap-2 font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={smsForm.requireOnlineOtp}
+                onChange={(e) => setSmsForm({ ...smsForm, requireOnlineOtp: e.target.checked })}
+                className="accent-teal-600"
+              />
+              Require Mobile OTP for Online Booking
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+            <button
+              type="submit"
+              disabled={smsSaving}
+              className="rounded-lg bg-teal-600 px-4 py-2 font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+            >
+              {smsSaving ? 'Saving...' : 'Save SMS Settings'}
+            </button>
+          </div>
+        </form>
+
+        {/* Send Test SMS */}
+        <form
+          onSubmit={handleSendTestSms}
+          className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3 text-xs"
+        >
+          <input
+            required
+            value={testSmsMobile}
+            onChange={(e) => setTestSmsMobile(e.target.value)}
+            placeholder="Test mobile number (e.g. 0771234567)"
+            className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+          />
+          <button
+            type="submit"
+            disabled={sendingTestSms}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {sendingTestSms ? 'Sending...' : 'Send Test SMS'}
+          </button>
+        </form>
+
+        {/* Recent SMS Delivery Log */}
+        {smsLogs.length > 0 && (
+          <div className="overflow-x-auto rounded-xl border border-slate-100">
+            <table className="w-full text-left text-[11px]">
+              <thead className="border-b border-slate-100 bg-slate-50 uppercase text-slate-500">
+                <tr>
+                  <th className="px-3 py-2">Time</th>
+                  <th className="px-3 py-2">Recipient</th>
+                  <th className="px-3 py-2">Event</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">Message</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {smsLogs.slice(0, 10).map((log) => (
+                  <tr key={log.id}>
+                    <td className="whitespace-nowrap px-3 py-2 text-slate-500">
+                      {new Date(log.createdAt).toLocaleString()}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-slate-800">
+                      {log.recipient}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px]">
+                        {log.eventType}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          log.status === 'SENT'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {log.status}
+                      </span>
+                    </td>
+                    <td className="max-w-xs truncate px-3 py-2 text-slate-600">
+                      {log.errorText || log.payload?.message || '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       {/* Clinic Settings */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">

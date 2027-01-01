@@ -13,6 +13,7 @@ import {
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
+import { SmsService } from '../sms/sms.service';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { assertBranchAccess } from '../../common/utils/tenant-scope';
 import {
@@ -55,6 +56,7 @@ export class AppointmentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly queueService: QueueService,
+    private readonly smsService: SmsService,
   ) {}
 
   async createBooking(tenantId: string | null, input: CreateBookingInput) {
@@ -66,7 +68,11 @@ export class AppointmentsService {
             id: input.sessionId,
             ...(tenantId ? { tenantId } : {}),
           },
-          include: { doctor: true, branch: true },
+          include: {
+            doctor: true,
+            branch: true,
+            tenant: { select: { name: true, currency: true } },
+          },
         });
 
         if (!session) throw new NotFoundException('Doctor session not found');
@@ -276,6 +282,31 @@ export class AppointmentsService {
       result.session.id,
     );
 
+    // Send chit registration confirmation SMS (non-blocking — never fails the booking)
+    let smsStatus: { ok: boolean; mode: 'LIVE' | 'DEMO' | 'SKIPPED'; error?: string } = {
+      ok: false,
+      mode: 'SKIPPED',
+    };
+    try {
+      smsStatus = await this.smsService.sendBookingConfirmationSms({
+        tenantId: result.session.tenantId,
+        clinicName: result.session.tenant.name,
+        patientName: result.appointment.patient.fullName,
+        patientMobile: result.appointment.patient.mobile,
+        doctorName: result.session.doctor.fullName,
+        sessionLabel: result.session.label,
+        sessionDate: result.session.sessionDate,
+        queueNumber: result.queueEntry.queueNumber,
+        channelChitNumber: result.appointment.channelChitNumber,
+        qrToken: result.appointment.qrToken,
+        currency: result.session.tenant.currency || 'LKR',
+        totalPayable: Number(result.appointment.totalPayable),
+        isPaid: Boolean(input.markPaid && input.paymentMethod),
+      });
+    } catch {
+      // Never fail a booking due to SMS error
+    }
+
     return {
       appointmentId: result.appointment.id,
       appointmentStatus: result.appointment.status,
@@ -297,6 +328,8 @@ export class AppointmentsService {
         Number(result.appointment.totalPayable) - result.requiredOnlineAmount,
       ),
       gatewayRef: result.gatewayRef,
+      smsSent: smsStatus.ok,
+      smsMode: smsStatus.mode,
     };
   }
 

@@ -16,11 +16,13 @@ import { ReceiptsModule } from './modules/receipts/receipts.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { PharmacyModule } from './modules/pharmacy/pharmacy.module';
+import { SmsModule } from './modules/sms/sms.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
+    SmsModule,
     AuthModule,
     TenantsModule,
     UsersModule,
