@@ -331,7 +331,7 @@ function formatMoney2(n: number): string {
   });
 }
 
-function buildReceiptHtml(
+export function buildReceiptHtml(
   receipt: ReceiptPayload,
   qrSvg: string,
   autoPrintOnLoad: boolean,
@@ -375,8 +375,13 @@ function buildReceiptHtml(
 
   // Modern 80mm Medical Center Receipt Design (With Logo or Without Logo)
   if (tpl.billDesign === 'MODERN_WITH_LOGO' || tpl.billDesign === 'MODERN_NO_LOGO') {
+    const rawLogo = tpl.logoDataUrl?.trim() || '';
+    const resolvedLogo =
+      rawLogo.startsWith('/') && typeof window !== 'undefined'
+        ? `${window.location.origin}${rawLogo}`
+        : rawLogo;
     const showLogo =
-      tpl.billDesign === 'MODERN_WITH_LOGO' && Boolean(tpl.logoDataUrl?.trim()) && !isCompact;
+      tpl.billDesign === 'MODERN_WITH_LOGO' && Boolean(resolvedLogo) && !isCompact;
     const widthCss = paperWidthMm === 58 ? '58mm' : '80mm';
     const docHeading = copyLabel
       ? `${isChit ? 'CHANNELING CHIT' : 'PAYMENT RECEIPT'} · ${copyLabel}`
@@ -406,12 +411,12 @@ function buildReceiptHtml(
     .hdr { display: flex; align-items: center; justify-content: center; gap: 8px; }
     .hdr-logo { width: 76px; height: 44px; object-fit: contain; flex-shrink: 0; }
     .hdr-text { text-align: center; }
-    .hdr-title { margin: 0; font-size: ${isCompact ? '18px' : '26px'}; line-height: 1.1; letter-spacing: 1px; font-weight: 800; }
+    .hdr-title { margin: 0; font-size: ${isCompact ? '18px' : '28px'}; line-height: 1.1; letter-spacing: 1px; font-weight: 800; }
     .hdr-sub { font-size: ${isCompact ? '11px' : '13px'}; font-weight: 700; white-space: nowrap; }
     .hdr-loc { font-size: ${isCompact ? '11px' : '14px'}; font-weight: 700; }
-    .hdr-tel { font-size: ${isCompact ? '11px' : '12.5px'}; white-space: nowrap; }
+    .hdr-tel { font-size: ${isCompact ? '11px' : '13px'}; white-space: nowrap; }
     .solid-line { border-top: 2px solid #000; }
-    .doc-title { text-align: center; font-size: ${isCompact ? '12px' : '14px'}; font-weight: 700; letter-spacing: 1.6px; }
+    .doc-title { text-align: center; font-size: ${isCompact ? '12px' : '14px'}; font-weight: 700; letter-spacing: 2px; }
     .dup-bar { background: #000; color: #fff; text-align: center; font-weight: 700; padding: 4px 0; font-size: 11px; }
     .col { display: flex; flex-direction: column; gap: ${isCompact ? '2px' : '3px'}; }
     .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -449,7 +454,7 @@ function buildReceiptHtml(
 <body>
   <div class="wrap">
     <div class="hdr">
-      ${showLogo ? `<img src="${escapeHtml(tpl.logoDataUrl)}" alt="Clinic logo" class="hdr-logo" />` : ''}
+      ${showLogo ? `<img src="${escapeHtml(resolvedLogo)}" alt="Clinic logo" class="hdr-logo" />` : ''}
       <div class="hdr-text">
         <h1 class="hdr-title">${escapeHtml(headerTitle)}</h1>
         ${headerSubtitle ? `<div class="hdr-sub">${escapeHtml(headerSubtitle)}</div>` : ''}

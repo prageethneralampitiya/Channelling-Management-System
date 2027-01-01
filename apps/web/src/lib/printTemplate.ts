@@ -65,8 +65,8 @@ export const DEFAULT_OFFICE_FIELDS: PrintCopyFieldFlags = {
 };
 
 export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
-  billDesign: 'MODERN_NO_LOGO',
-  logoDataUrl: '',
+  billDesign: 'MODERN_WITH_LOGO',
+  logoDataUrl: '/sethsa-logo.png',
   headerTitle: '',
   headerSubtitle: 'CHANNELING CENTER',
   headerLocation: '',
@@ -113,7 +113,10 @@ export function mergePrintTemplate(raw?: Partial<PrintTemplateConfig> | null): P
     billDesign: validDesigns.includes(raw.billDesign as BillDesignStyle)
       ? (raw.billDesign as BillDesignStyle)
       : DEFAULT_PRINT_TEMPLATE.billDesign,
-    logoDataUrl: typeof raw.logoDataUrl === 'string' ? raw.logoDataUrl : '',
+    logoDataUrl:
+      typeof raw.logoDataUrl === 'string'
+        ? raw.logoDataUrl
+        : DEFAULT_PRINT_TEMPLATE.logoDataUrl,
     headerTitle: typeof raw.headerTitle === 'string' ? raw.headerTitle : '',
     headerSubtitle:
       typeof raw.headerSubtitle === 'string'

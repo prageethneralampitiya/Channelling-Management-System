@@ -11,6 +11,7 @@ import {
   PrintTemplateConfig,
   mergePrintTemplate,
 } from '@/lib/printTemplate';
+import { ReceiptPayload, buildReceiptHtml } from '@/components/ThermalReceiptModal';
 
 interface Props {
   activeTenantId: string | null;
@@ -46,7 +47,8 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
     printTemplateConfig: mergePrintTemplate(null) as PrintTemplateConfig,
   };
   const [form, setForm] = useState(emptyForm);
-  const [showTemplateEditor, setShowTemplateEditor] = useState(false);
+  const [showTemplateEditor, setShowTemplateEditor] = useState(true);
+  const [previewCopy, setPreviewCopy] = useState<1 | 2>(1);
 
   async function loadTenants() {
     try {
@@ -64,7 +66,7 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
   function openCreate() {
     setEditingId(null);
     setForm({ ...emptyForm, printTemplateConfig: mergePrintTemplate(null) });
-    setShowTemplateEditor(false);
+    setShowTemplateEditor(true);
     setShowForm(true);
     setError('');
     setSuccess('');
@@ -94,10 +96,57 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
       printCopyDelaySeconds: t.featureEntitlement?.printCopyDelaySeconds ?? 4,
       printTemplateConfig: mergePrintTemplate(t.featureEntitlement?.printTemplateConfig),
     });
-    setShowTemplateEditor(false);
+    setShowTemplateEditor(true);
     setShowForm(true);
     setError('');
     setSuccess('');
+  }
+
+  function buildSamplePreviewHtml(): string {
+    const sampleReceipt: ReceiptPayload = {
+      receiptNumber: 'RCP-MAIN-00003',
+      type: 'PAYMENT_RECEIPT',
+      printCount: 1,
+      isDuplicate: false,
+      printedAt: new Date().toISOString(),
+      clinicName: form.name || 'SETHSA',
+      clinicPhone: form.phone || '045 22 55 005',
+      clinicAddress: form.address || '',
+      branchName: form.printTemplateConfig.headerLocation || 'Kalawana',
+      receiptFooter: form.printTemplateConfig.footerText || 'Thank you. Get well soon!',
+      currency: form.currency || 'LKR',
+      channelChitNumber: 'CH-SAMPLE-1',
+      qrToken: 'QR-SAMPLE1234',
+      patientName: 'DAMITH',
+      patientMobile: '070 443 5360',
+      patientCode: 'PAT-00003',
+      doctorName: 'Dr. ABC Pereira',
+      sessionLabel: 'Evening Session',
+      sessionDate: new Date().toISOString(),
+      queueNumber: 3,
+      estimatedTime: new Date().toISOString(),
+      doctorFee: 2500,
+      clinicServiceFee: 500,
+      discountAmount: 0,
+      totalPayable: 3000,
+      paidAmount: 3000,
+      balanceDue: 0,
+      paymentStatus: 'PAID',
+      paymentMethod: 'CASH',
+      printer: { name: 'Xprinter XP-80', paperWidthMm: 80, bridgeUrl: 'http://localhost:9100', connectionType: 'USB_ESC_POS' },
+      printConfig: {
+        copies: Number(form.receiptPrintCopies) || 1,
+        copyMode: form.printCopyMode,
+        delaySeconds: Number(form.printCopyDelaySeconds) || 4,
+        templateConfig: form.printTemplateConfig,
+      },
+    };
+    return buildReceiptHtml(
+      sampleReceipt,
+      '',
+      false,
+      previewCopy === 2 ? { copyIndex: 2, totalCopies: 2 } : { copyIndex: 1, totalCopies: Number(form.receiptPrintCopies) > 1 ? 2 : 1 },
+    );
   }
 
   function toggleTemplateField(
@@ -764,6 +813,41 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
                         </div>
                       </div>
                     </div>
+                    {/* Live 80mm Receipt Preview */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-100 p-3">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-800">
+                          Live 80 mm Receipt Preview
+                        </span>
+                        <div className="inline-flex rounded-lg bg-white p-0.5 text-[11px] font-semibold shadow-sm">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewCopy(1)}
+                            className={`rounded-md px-2.5 py-1 ${
+                              previewCopy === 1 ? 'bg-teal-600 text-white' : 'text-slate-600'
+                            }`}
+                          >
+                            Customer Copy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewCopy(2)}
+                            className={`rounded-md px-2.5 py-1 ${
+                              previewCopy === 2 ? 'bg-teal-600 text-white' : 'text-slate-600'
+                            }`}
+                          >
+                            Doctor&apos;s / Office Copy
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex justify-center">
+                        <iframe
+                          title="Live 80mm receipt preview"
+                          srcDoc={buildSamplePreviewHtml()}
+                          className="h-[480px] w-[320px] rounded-lg border border-slate-300 bg-white shadow"
+                        />
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -901,7 +985,7 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
                   onClick={() => openEdit(t)}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  <Pencil className="h-3 w-3" /> Edit
+                  <Pencil className="h-3 w-3" /> Edit / Receipt &amp; Logo
                 </button>
               </div>
             </div>
