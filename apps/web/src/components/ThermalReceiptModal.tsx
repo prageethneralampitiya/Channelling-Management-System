@@ -501,19 +501,36 @@ export function buildReceiptHtml(
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
+    .dup-svg { display: block; width: 100%; height: 24px; }
     .col { display: flex; flex-direction: column; gap: ${isCompact ? '2px' : '3px'}; }
     .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
     .box { border: 2px solid #000; padding: ${isCompact ? '5px 7px' : '7px 9px'}; display: flex; flex-direction: column; gap: ${isCompact ? '2px' : '3px'}; }
     .big-val { font-size: ${isCompact ? '13px' : '15px'}; font-weight: 700; }
-    .queue-pill {
+    .queue-hero {
+      border: 2.5px solid #000;
+      padding: ${isCompact ? '4px 8px' : '7px 10px'};
+      text-align: center;
       display: flex;
-      justify-content: space-between;
+      flex-direction: column;
       align-items: center;
-      border-top: 1px dashed #000;
-      margin-top: 3px;
-      padding-top: 3px;
+      gap: 1px;
     }
-    .queue-num { font-size: ${isCompact ? '18px' : '22px'}; font-weight: 800; line-height: 1.05; }
+    .queue-hero-lbl {
+      font-size: ${isCompact ? '10px' : '11.5px'};
+      font-weight: 800;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+    .queue-hero-num {
+      font-size: ${isCompact ? '28px' : '40px'};
+      font-weight: 900;
+      line-height: 1;
+      letter-spacing: 1px;
+    }
+    .queue-hero-eta {
+      font-size: ${isCompact ? '10px' : '11px'};
+      font-weight: 600;
+    }
     .total-bar {
       border-top: 2px solid #000;
       border-bottom: 2px solid #000;
@@ -551,7 +568,20 @@ export function buildReceiptHtml(
     <div class="doc-title">${escapeHtml(docHeading)}</div>
     ${
       receipt.isDuplicate && !copyLabel
-        ? `<div class="dup-bar">DUPLICATE COPY · REPRINT #${receipt.printCount}</div>`
+        ? `<svg class="dup-svg" viewBox="0 0 300 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="300" height="24" fill="#000000" />
+            <text x="150" y="16" text-anchor="middle" fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="700">DUPLICATE COPY · REPRINT #${receipt.printCount}</text>
+          </svg>`
+        : ''
+    }
+
+    ${
+      fields.showQueueBox
+        ? `<div class="queue-hero">
+            <div class="queue-hero-lbl">QUEUE NUMBER</div>
+            <div class="queue-hero-num">#${receipt.queueNumber ?? '-'}</div>
+            ${fields.showEta ? `<div class="queue-hero-eta">Approx. ETA: ${escapeHtml(etaFormatted)}</div>` : ''}
+          </div>`
         : ''
     }
 
@@ -575,14 +605,6 @@ export function buildReceiptHtml(
       ${fields.showPatientId ? `<div class="row"><span>Patient ID</span><span>${escapeHtml(receipt.patientCode)}</span></div>` : ''}
       ${fields.showPatientMobile ? `<div class="row"><span>Mobile</span><span>${escapeHtml(receipt.patientMobile)}</span></div>` : ''}
       <div class="row"><span>Doctor</span><strong class="big-val">${escapeHtml(receipt.doctorName)}</strong></div>
-      ${
-        fields.showQueueBox && (isChit || isOfficeCopy)
-          ? `<div class="queue-pill">
-              <span class="small"><strong>QUEUE NO</strong>${fields.showEta ? ` · ETA ${escapeHtml(etaFormatted)}` : ''}</span>
-              <span class="queue-num">#${receipt.queueNumber ?? '-'}</span>
-            </div>`
-          : ''
-      }
     </div>
 
     ${

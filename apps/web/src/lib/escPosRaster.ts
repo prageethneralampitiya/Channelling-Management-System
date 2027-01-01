@@ -374,6 +374,40 @@ export async function buildModernEscPosRasterBytes(
     y += barH + Math.round(14 * S);
   }
 
+  // Prominent Queue Number Hero Box (shown on BOTH Payment Receipts & Chits)
+  if (fields.showQueueBox) {
+    const qBoxPadY = Math.round((isCompact ? 10 : 14) * S);
+    const qLblH = Math.round((isCompact ? 22 : 26) * S);
+    const qNumH = Math.round((isCompact ? 54 : 74) * S);
+    const qEtaH = fields.showEta ? Math.round(24 * S) : 0;
+    const qBoxH = qBoxPadY * 2 + qLblH + qNumH + qEtaH;
+
+    ctx.save();
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = Math.round(5 * S);
+    ctx.strokeRect(L, y, CONTENT_W, qBoxH);
+    ctx.restore();
+
+    let qy = y + qBoxPadY;
+    ctx.fillStyle = '#000000';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = font(isCompact ? 19 : 22, true);
+    ctx.fillText('QUEUE NUMBER', W / 2, qy);
+    qy += qLblH;
+
+    ctx.font = font(isCompact ? 50 : 70, true);
+    ctx.fillText(`#${receipt.queueNumber ?? '-'}`, W / 2, qy);
+    qy += qNumH;
+
+    if (fields.showEta) {
+      ctx.font = font(isCompact ? 18 : 20, false);
+      ctx.fillText(`Approx. ETA: ${etaFormatted}`, W / 2, qy);
+    }
+
+    y += qBoxH + Math.round(14 * S);
+  }
+
   // 3. RECEIPT META ROWS
   const normalF = font(isCompact ? 21 : 24, false);
   const boldF = font(isCompact ? 21 : 24, true);
@@ -410,9 +444,7 @@ export async function buildModernEscPosRasterBytes(
   }
   boxRows.push({ label: 'Doctor', value: receipt.doctorName, valFont: bigValF });
 
-  const showQueueInsideBox = fields.showQueueBox && (isChit || isOfficeCopy);
-  const queueExtraH = showQueueInsideBox ? Math.round((isCompact ? 48 : 58) * S) : 0;
-  const boxH = boxPadY * 2 + boxRows.length * boxRowH + queueExtraH;
+  const boxH = boxPadY * 2 + boxRows.length * boxRowH;
 
   ctx.save();
   ctx.strokeStyle = '#000000';
@@ -424,23 +456,6 @@ export async function buildModernEscPosRasterBytes(
   for (const br of boxRows) {
     drawRow(ctx, br.label, br.value, L + boxPadX, R - boxPadX, by, normalF, br.valFont);
     by += boxRowH;
-  }
-
-  if (showQueueInsideBox) {
-    by += Math.round(4 * S);
-    drawDashedLine(ctx, L + boxPadX, by, R - boxPadX, Math.round(2 * S));
-    by += Math.round(10 * S);
-    const qLabel = fields.showEta ? `QUEUE NO · ETA ${etaFormatted}` : 'QUEUE NO';
-    drawRow(
-      ctx,
-      qLabel,
-      `#${receipt.queueNumber ?? '-'}`,
-      L + boxPadX,
-      R - boxPadX,
-      by,
-      font(isCompact ? 18 : 20, true),
-      font(isCompact ? 34 : 42, true),
-    );
   }
 
   y += boxH + GAP;
