@@ -845,6 +845,10 @@ export default function PatientBookingPortal() {
                         <div
                           key={s.id}
                           onClick={() => {
+                            if (isSelected) {
+                              setSelectedSession(null);
+                              return;
+                            }
                             setSelectedSession(s);
                             if (typeof window !== 'undefined' && window.innerWidth < 1024) {
                               document
@@ -923,7 +927,7 @@ export default function PatientBookingPortal() {
                                   : 'bg-teal-50 text-teal-700'
                               }`}
                             >
-                              {isSelected ? 'Selected ✓' : 'Select →'}
+                              {isSelected ? 'Selected ✓ (Tap to clear)' : 'Select →'}
                             </span>
                           </div>
                         </div>
@@ -945,13 +949,22 @@ export default function PatientBookingPortal() {
                     </p>
                   ) : (
                     <form onSubmit={handleBook} className="mt-4 space-y-4">
-                      <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
-                        <div className="font-semibold text-slate-900">
-                          {selectedSession.doctor.fullName}
+                      <div className="flex items-start justify-between gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900">
+                            {selectedSession.doctor.fullName}
+                          </div>
+                          <div>
+                            {selectedSession.label} · {selectedSession.branch.name}
+                          </div>
                         </div>
-                        <div>
-                          {selectedSession.label} · {selectedSession.branch.name}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSession(null)}
+                          className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                        >
+                          Clear
+                        </button>
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-slate-700">
