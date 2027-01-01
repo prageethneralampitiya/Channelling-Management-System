@@ -348,7 +348,7 @@ export async function buildModernEscPosRasterBytes(
   }
 
   // 2. SOLID DIVIDER + DOCUMENT HEADING
-  drawSolidLine(ctx, L, y, R, Math.round(4 * S));
+  drawSolidLine(ctx, L, y, R, Math.round(5 * S));
   y += Math.round(14 * S);
 
   ctx.fillStyle = '#000000';
@@ -358,16 +358,16 @@ export async function buildModernEscPosRasterBytes(
   ctx.fillText(docHeading, W / 2, y, CONTENT_W);
   y += Math.round((isCompact ? 30 : 38) * S);
 
-  // Duplicate bar
-  if (receipt.isDuplicate && !copyLabel) {
-    const barH = Math.round(36 * S);
+  // Duplicate bar (always shown on reprints, including 2-copy Customer/Doctor auto-cut)
+  if (receipt.isDuplicate) {
+    const barH = Math.round(40 * S);
     ctx.fillStyle = '#000000';
     ctx.fillRect(L, y, CONTENT_W, barH);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = font(21, true);
-    ctx.fillText(`DUPLICATE COPY - REPRINT #${receipt.printCount}`, W / 2, y + barH / 2, CONTENT_W - 12);
+    ctx.font = font(22, true);
+    ctx.fillText(`DUPLICATE COPY · REPRINT #${receipt.printCount}`, W / 2, y + barH / 2, CONTENT_W - 12);
     y += barH + Math.round(14 * S);
   }
 
@@ -470,8 +470,8 @@ export async function buildModernEscPosRasterBytes(
     y += Math.round(6 * S);
   }
 
-  // 6. TOTAL BAR (Top & bottom solid black lines)
-  drawSolidLine(ctx, L, y, R, Math.round(4 * S));
+  // 6. TOTAL BAR (Top & bottom bold solid black lines)
+  drawSolidLine(ctx, L, y, R, Math.round(5 * S));
   y += Math.round((isCompact ? 12 : 16) * S);
 
   const totalBarH = Math.round((isCompact ? 38 : 48) * S);
@@ -486,7 +486,7 @@ export async function buildModernEscPosRasterBytes(
   ctx.fillText(formatMoney2(receipt.totalPayable), R, y + totalBarH / 2);
 
   y += totalBarH + Math.round((isCompact ? 12 : 16) * S);
-  drawSolidLine(ctx, L, y, R, Math.round(4 * S));
+  drawSolidLine(ctx, L, y, R, Math.round(5 * S));
   y += Math.round(16 * S);
 
   // Balance due (if partial/unpaid)

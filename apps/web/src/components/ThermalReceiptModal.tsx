@@ -567,7 +567,7 @@ export function buildReceiptHtml(
     <div class="solid-line"></div>
     <div class="doc-title">${escapeHtml(docHeading)}</div>
     ${
-      receipt.isDuplicate && !copyLabel
+      receipt.isDuplicate
         ? `<svg class="dup-svg" viewBox="0 0 300 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
             <rect x="0" y="0" width="300" height="24" fill="#000000" />
             <text x="150" y="16" text-anchor="middle" fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="700">DUPLICATE COPY · REPRINT #${receipt.printCount}</text>
