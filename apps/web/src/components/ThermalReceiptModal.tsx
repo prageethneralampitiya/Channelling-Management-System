@@ -484,7 +484,7 @@ export function buildReceiptHtml(
       ${fields.showPatientMobile ? `<div class="row"><span>Mobile</span><span>${escapeHtml(receipt.patientMobile)}</span></div>` : ''}
       <div class="row"><span>Doctor</span><strong class="big-val">${escapeHtml(receipt.doctorName)}</strong></div>
       ${
-        fields.showQueueBox
+        fields.showQueueBox && (isChit || isOfficeCopy)
           ? `<div class="queue-pill">
               <span class="small"><strong>QUEUE NO</strong>${fields.showEta ? ` · ETA ${escapeHtml(etaFormatted)}` : ''}</span>
               <span class="queue-num">#${receipt.queueNumber ?? '-'}</span>

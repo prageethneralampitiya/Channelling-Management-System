@@ -33,10 +33,10 @@ export interface PrintTemplateConfig {
 }
 
 export const DEFAULT_CUSTOMER_FIELDS: PrintCopyFieldFlags = {
-  showBranchAddress: true,
+  showBranchAddress: false,
   showPhone: true,
-  showSessionLabel: true,
-  showPatientId: true,
+  showSessionLabel: false,
+  showPatientId: false,
   showPatientMobile: true,
   showQueueBox: true,
   showEta: true,
@@ -45,7 +45,7 @@ export const DEFAULT_CUSTOMER_FIELDS: PrintCopyFieldFlags = {
   showQrOnChit: true,
   showQrOnReceipt: false,
   showFooter: true,
-  showPrintedTime: true,
+  showPrintedTime: false,
 };
 
 export const DEFAULT_OFFICE_FIELDS: PrintCopyFieldFlags = {
