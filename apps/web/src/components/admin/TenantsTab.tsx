@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Globe, Pencil, Plus, Printer, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import {
+  BillDesignStyle,
   DEFAULT_PRINT_TEMPLATE,
   PRINT_FIELD_OPTIONS,
   PrintCopyFieldFlags,
@@ -113,6 +114,44 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
         },
       },
     }));
+  }
+
+  function handleLogoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        // Resize cleanly to max 260x150px for crisp 80mm thermal printing & small DB payload
+        const maxW = 260;
+        const maxH = 150;
+        const scale = Math.min(1, maxW / img.width, maxH / img.height);
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/png');
+          setForm((prev) => ({
+            ...prev,
+            printTemplateConfig: {
+              ...prev.printTemplateConfig,
+              logoDataUrl: dataUrl,
+              billDesign: 'MODERN_WITH_LOGO',
+            },
+          }));
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -426,11 +465,91 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
 
                 {showTemplateEditor && (
                   <div className="mt-3 space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+                    {/* Bill Design & Clinic Logo Upload */}
+                    <div className="grid gap-4 rounded-xl border border-teal-100 bg-teal-50/40 p-3.5 md:grid-cols-2">
+                      <div className="space-y-2">
+                        <label className="block text-xs font-bold text-teal-900">
+                          80 mm Receipt Bill Design
+                        </label>
+                        <select
+                          value={form.printTemplateConfig.billDesign}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              printTemplateConfig: {
+                                ...form.printTemplateConfig,
+                                billDesign: e.target.value as BillDesignStyle,
+                              },
+                            })
+                          }
+                          className="w-full rounded-lg border border-teal-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                        >
+                          <option value="MODERN_WITH_LOGO">
+                            Modern 80mm Bill — With Clinic Logo
+                          </option>
+                          <option value="MODERN_NO_LOGO">
+                            Modern 80mm Bill — Without Logo (Text Header)
+                          </option>
+                          <option value="CLASSIC_THERMAL">
+                            Classic Monospace Thermal Receipt
+                          </option>
+                        </select>
+                        <p className="text-[11px] text-slate-600">
+                          Choose whether this clinic prints the modern 80 mm bill with a logo,
+                          without a logo, or classic monospace thermal style.
+                        </p>
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="block text-xs font-bold text-teal-900">
+                          Clinic Receipt Logo (for &ldquo;With Logo&rdquo; Bill)
+                        </label>
+                        <div className="flex flex-wrap items-center gap-3">
+                          {form.printTemplateConfig.logoDataUrl ? (
+                            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-1.5">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={form.printTemplateConfig.logoDataUrl}
+                                alt="Receipt logo preview"
+                                className="h-11 w-[76px] object-contain"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setForm({
+                                    ...form,
+                                    printTemplateConfig: {
+                                      ...form.printTemplateConfig,
+                                      logoDataUrl: '',
+                                    },
+                                  })
+                                }
+                                className="rounded bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">No logo uploaded</span>
+                          )}
+                          <label className="cursor-pointer rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50">
+                            Upload Logo PNG/JPG
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              onChange={handleLogoFileChange}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Text & Copy Labels */}
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700">
-                          Custom Header Title (optional)
+                          Main Header Title
                         </label>
                         <input
                           value={form.printTemplateConfig.headerTitle}
@@ -443,13 +562,13 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
                               },
                             })
                           }
-                          placeholder="Leave blank to use Clinic Name"
+                          placeholder="e.g. SETHSA"
                           className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                         />
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700">
-                          Header Subtitle (optional)
+                          Header Subtitle
                         </label>
                         <input
                           value={form.printTemplateConfig.headerSubtitle}
@@ -462,13 +581,32 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
                               },
                             })
                           }
-                          placeholder="e.g. Channeling & Medical Centre"
+                          placeholder="CHANNELING CENTER"
                           className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                         />
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700">
-                          Custom Footer Message (optional)
+                          Location / City Line
+                        </label>
+                        <input
+                          value={form.printTemplateConfig.headerLocation}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              printTemplateConfig: {
+                                ...form.printTemplateConfig,
+                                headerLocation: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder="e.g. Kalawana"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          Greeting / Footer Message
                         </label>
                         <input
                           value={form.printTemplateConfig.footerText}
@@ -481,7 +619,26 @@ export function TenantsTab({ activeTenantId, onSelectTenant, onTenantsChanged }:
                               },
                             })
                           }
-                          placeholder="Leave blank to use Branch Footer"
+                          placeholder="Thank you. Get well soon!"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          System Credit Line
+                        </label>
+                        <input
+                          value={form.printTemplateConfig.systemCredit}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              printTemplateConfig: {
+                                ...form.printTemplateConfig,
+                                systemCredit: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder="PRINT X ADS .LK | 070 143 4949"
                           className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                         />
                       </div>

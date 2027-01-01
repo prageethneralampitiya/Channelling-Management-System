@@ -298,7 +298,17 @@ function buildEscPosBytes(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo): 
   if (fields.showFooter && footerText) {
     line(sep);
     align(1);
+    bold(true);
     line(footerText);
+    bold(false);
+  }
+  if (!isCompact && tpl.systemCredit.trim()) {
+    line(sep);
+    align(1);
+    line('System by');
+    bold(true);
+    line(tpl.systemCredit.trim());
+    bold(false);
   }
   if (!isCompact && fields.showPrintedTime) {
     align(1);
@@ -314,6 +324,13 @@ function buildEscPosBase64(receipt: ReceiptPayload, copyInfo?: ReceiptCopyInfo):
   return encodeBytesBase64(buildEscPosBytes(receipt, copyInfo));
 }
 
+function formatMoney2(n: number): string {
+  return Number(n || 0).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 function buildReceiptHtml(
   receipt: ReceiptPayload,
   qrSvg: string,
@@ -327,7 +344,10 @@ function buildReceiptHtml(
   const fields = isOfficeCopy ? tpl.officeFields : tpl.customerFields;
   const copyLabel = getCopyBannerLabel(tpl, copyInfo);
   const headerTitle = tpl.headerTitle.trim() || receipt.clinicName;
-  const footerText = tpl.footerText.trim() || receipt.receiptFooter || '';
+  const headerSubtitle = tpl.headerSubtitle.trim();
+  const headerLocation = tpl.headerLocation.trim() || receipt.branchName;
+  const footerText = tpl.footerText.trim() || receipt.receiptFooter || 'Thank you. Get well soon!';
+  const systemCredit = tpl.systemCredit.trim();
   const paperWidthMm = receipt.printer?.paperWidthMm === 58 ? 58 : 80;
   const balanceDue = receipt.balanceDue ?? 0;
   const paidAmount = receipt.paidAmount ?? 0;
@@ -337,7 +357,11 @@ function buildReceiptHtml(
         minute: '2-digit',
       })
     : 'TBA';
-  const dateFormatted = new Date(receipt.sessionDate).toLocaleDateString();
+  const dateFormatted = new Date(receipt.sessionDate).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
   const printedTimeShort = new Date(receipt.printedAt).toLocaleString([], {
     month: '2-digit',
     day: '2-digit',
@@ -348,6 +372,195 @@ function buildReceiptHtml(
   const shouldShowQr = Boolean(
     qrSvg && (isChit ? fields.showQrOnChit : fields.showQrOnReceipt),
   );
+
+  // Modern 80mm Medical Center Receipt Design (With Logo or Without Logo)
+  if (tpl.billDesign === 'MODERN_WITH_LOGO' || tpl.billDesign === 'MODERN_NO_LOGO') {
+    const showLogo =
+      tpl.billDesign === 'MODERN_WITH_LOGO' && Boolean(tpl.logoDataUrl?.trim()) && !isCompact;
+    const widthCss = paperWidthMm === 58 ? '58mm' : '80mm';
+    const docHeading = copyLabel
+      ? `${isChit ? 'CHANNELING CHIT' : 'PAYMENT RECEIPT'} · ${copyLabel}`
+      : isChit
+        ? 'CHANNELING CHIT'
+        : 'PAYMENT RECEIPT';
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(receipt.receiptNumber)}</title>
+  <style>
+    @page { size: ${widthCss} auto; margin: 0; }
+    * { box-sizing: border-box; }
+    body {
+      width: ${widthCss};
+      margin: 0;
+      padding: ${isCompact ? '8px 10px 10px' : '14px 15px 16px'};
+      background: #ffffff;
+      color: #000000;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: ${isCompact ? '11.5px' : '13px'};
+      line-height: ${isCompact ? '1.3' : '1.4'};
+    }
+    .wrap { display: flex; flex-direction: column; gap: ${isCompact ? '6px' : '10px'}; }
+    .hdr { display: flex; align-items: center; justify-content: center; gap: 8px; }
+    .hdr-logo { width: 76px; height: 44px; object-fit: contain; flex-shrink: 0; }
+    .hdr-text { text-align: center; }
+    .hdr-title { margin: 0; font-size: ${isCompact ? '18px' : '26px'}; line-height: 1.1; letter-spacing: 1px; font-weight: 800; }
+    .hdr-sub { font-size: ${isCompact ? '11px' : '13px'}; font-weight: 700; white-space: nowrap; }
+    .hdr-loc { font-size: ${isCompact ? '11px' : '14px'}; font-weight: 700; }
+    .hdr-tel { font-size: ${isCompact ? '11px' : '12.5px'}; white-space: nowrap; }
+    .solid-line { border-top: 2px solid #000; }
+    .doc-title { text-align: center; font-size: ${isCompact ? '12px' : '14px'}; font-weight: 700; letter-spacing: 1.6px; }
+    .dup-bar { background: #000; color: #fff; text-align: center; font-weight: 700; padding: 4px 0; font-size: 11px; }
+    .col { display: flex; flex-direction: column; gap: ${isCompact ? '2px' : '3px'}; }
+    .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .box { border: 2px solid #000; padding: ${isCompact ? '5px 7px' : '7px 9px'}; display: flex; flex-direction: column; gap: ${isCompact ? '2px' : '3px'}; }
+    .big-val { font-size: ${isCompact ? '13px' : '15px'}; font-weight: 700; }
+    .queue-pill {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-top: 1px dashed #000;
+      margin-top: 3px;
+      padding-top: 3px;
+    }
+    .queue-num { font-size: ${isCompact ? '18px' : '22px'}; font-weight: 800; line-height: 1.05; }
+    .total-bar {
+      border-top: 2px solid #000;
+      border-bottom: 2px solid #000;
+      padding: ${isCompact ? '4px 0' : '6px 0'};
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+    }
+    .total-lbl { font-size: ${isCompact ? '13px' : '16px'}; }
+    .total-amt { font-size: ${isCompact ? '18px' : '24px'}; }
+    .pay-row { display: flex; justify-content: space-between; font-weight: 700; }
+    .greeting { text-align: center; font-weight: 700; margin-top: 2px; }
+    .credit { border-top: 1px dashed #000; padding-top: 7px; text-align: center; font-size: 11.5px; }
+    .credit-brand { font-weight: 700; white-space: nowrap; }
+    .qr { display: flex; flex-direction: column; align-items: center; gap: 2px; border-top: 1px dashed #000; padding-top: 6px; }
+    .qr svg { width: ${isCompact ? '84px' : '118px'}; height: ${isCompact ? '84px' : '118px'}; }
+    .small { font-size: 10.5px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      ${showLogo ? `<img src="${escapeHtml(tpl.logoDataUrl)}" alt="Clinic logo" class="hdr-logo" />` : ''}
+      <div class="hdr-text">
+        <h1 class="hdr-title">${escapeHtml(headerTitle)}</h1>
+        ${headerSubtitle ? `<div class="hdr-sub">${escapeHtml(headerSubtitle)}</div>` : ''}
+        ${!isCompact && headerLocation ? `<div class="hdr-loc">${escapeHtml(headerLocation)}</div>` : ''}
+        ${!isCompact && fields.showBranchAddress && receipt.clinicAddress ? `<div class="small">${escapeHtml(receipt.clinicAddress)}</div>` : ''}
+        ${fields.showPhone && receipt.clinicPhone ? `<div class="hdr-tel">Tel: ${escapeHtml(receipt.clinicPhone)}</div>` : ''}
+      </div>
+    </div>
+
+    <div class="solid-line"></div>
+    <div class="doc-title">${escapeHtml(docHeading)}</div>
+    ${
+      receipt.isDuplicate && !copyLabel
+        ? `<div class="dup-bar">DUPLICATE COPY · REPRINT #${receipt.printCount}</div>`
+        : ''
+    }
+
+    <div class="col">
+      <div class="row"><span>Receipt No</span><strong>${escapeHtml(receipt.receiptNumber)}</strong></div>
+      <div class="row"><span>Date</span><strong>${escapeHtml(isCompact && fields.showPrintedTime ? printedTimeShort : dateFormatted)}</strong></div>
+      ${fields.showSessionLabel && !isCompact ? `<div class="row"><span>Session</span><span>${escapeHtml(receipt.sessionLabel)}</span></div>` : ''}
+    </div>
+
+    <div class="box">
+      <div class="row"><span>Patient</span><strong class="big-val">${escapeHtml(receipt.patientName)}</strong></div>
+      ${fields.showPatientId ? `<div class="row"><span>Patient ID</span><span>${escapeHtml(receipt.patientCode)}</span></div>` : ''}
+      ${fields.showPatientMobile ? `<div class="row"><span>Mobile</span><span>${escapeHtml(receipt.patientMobile)}</span></div>` : ''}
+      <div class="row"><span>Doctor</span><strong class="big-val">${escapeHtml(receipt.doctorName)}</strong></div>
+      ${
+        fields.showQueueBox
+          ? `<div class="queue-pill">
+              <span class="small"><strong>QUEUE NO</strong>${fields.showEta ? ` · ETA ${escapeHtml(etaFormatted)}` : ''}</span>
+              <span class="queue-num">#${receipt.queueNumber ?? '-'}</span>
+            </div>`
+          : ''
+      }
+    </div>
+
+    ${
+      fields.showFeeBreakdown
+        ? `<div class="col">
+            <div class="row"><span>Doctor Fee</span><span>${formatMoney2(receipt.doctorFee)}</span></div>
+            <div class="row"><span>Clinic Charge</span><span>${formatMoney2(receipt.clinicServiceFee)}</span></div>
+            ${
+              receipt.discountAmount > 0
+                ? `<div class="row"><span>Discount</span><span>-${formatMoney2(receipt.discountAmount)}</span></div>`
+                : ''
+            }
+          </div>`
+        : ''
+    }
+
+    <div class="total-bar">
+      <span class="total-lbl">TOTAL (${escapeHtml(receipt.currency)})</span>
+      <span class="total-amt">${formatMoney2(receipt.totalPayable)}</span>
+    </div>
+
+    ${
+      balanceDue > 0
+        ? `<div class="col small">
+            <div class="row"><span>Paid</span><span>${formatMoney2(paidAmount)}</span></div>
+            <div class="row"><strong>Balance Due</strong><strong>${escapeHtml(receipt.currency)} ${formatMoney2(balanceDue)}</strong></div>
+          </div>`
+        : ''
+    }
+
+    ${
+      fields.showPaymentMethod
+        ? `<div class="pay-row"><span>${escapeHtml(receipt.paymentStatus)}</span><span>${escapeHtml(receipt.paymentMethod)}</span></div>`
+        : ''
+    }
+
+    ${
+      shouldShowQr
+        ? `<div class="qr">
+            ${!isCompact ? '<div class="small"><strong>SCAN AT RECEPTION ON ARRIVAL</strong></div>' : ''}
+            ${qrSvg}
+            <div class="small"><strong>${escapeHtml(receipt.qrToken)}</strong></div>
+          </div>`
+        : ''
+    }
+
+    ${fields.showFooter && footerText ? `<div class="greeting">${escapeHtml(footerText)}</div>` : ''}
+
+    ${
+      !isCompact && systemCredit
+        ? `<div class="credit">
+            <div>System by</div>
+            <div class="credit-brand">${escapeHtml(systemCredit)}</div>
+          </div>`
+        : ''
+    }
+    ${
+      !isCompact && fields.showPrintedTime
+        ? `<div class="small" style="text-align:center;">Printed: ${escapeHtml(printedTimeFull)}</div>`
+        : ''
+    }
+  </div>
+  ${
+    autoPrintOnLoad
+      ? `<script>
+    window.onload = function() {
+      window.focus();
+      window.print();
+    };
+  </script>`
+      : ''
+  }
+</body>
+</html>`;
+  }
 
   return `<!DOCTYPE html>
 <html>
@@ -833,114 +1046,13 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
           </button>
         </div>
 
-        {/* 80mm Thermal Paper Preview */}
-        <div className="max-h-[65vh] overflow-y-auto rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 font-mono text-xs text-slate-900">
-          <div className="text-center">
-            <div className="text-sm font-bold">{receipt.clinicName}</div>
-            <div className="text-[11px]">{receipt.branchName}</div>
-            {receipt.clinicPhone && <div className="text-[11px]">Tel: {receipt.clinicPhone}</div>}
-          </div>
-
-          <div className="my-2 border-t border-dashed border-slate-400" />
-          <div className="text-center font-bold">
-            {isChit ? 'PATIENT CHANNELING CHIT' : 'PAYMENT RECEIPT'}
-          </div>
-          {receipt.isDuplicate && (
-            <div className="my-1 border border-slate-900 py-0.5 text-center text-[10px] font-bold">
-              *** DUPLICATE COPY (Reprint #{receipt.printCount}) ***
-            </div>
-          )}
-          <div className="my-2 border-t border-dashed border-slate-400" />
-
-          <div className="space-y-0.5">
-            <div className="flex justify-between">
-              <span>Receipt:</span>
-              <span className="font-bold">{receipt.receiptNumber}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Date:</span>
-              <span>{dateFormatted}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Doctor:</span>
-              <span className="font-bold">{receipt.doctorName}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Patient:</span>
-              <span className="font-bold">{receipt.patientName}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Mobile:</span>
-              <span>{receipt.patientMobile}</span>
-            </div>
-          </div>
-
-          {isChit && (
-            <div className="my-3 border-2 border-slate-900 bg-white py-2 text-center">
-              <div className="text-[10px] font-bold">QUEUE NUMBER</div>
-              <div className="text-3xl font-black">#{receipt.queueNumber ?? '-'}</div>
-              <div className="text-[10px]">Approx. ETA: {etaFormatted}</div>
-            </div>
-          )}
-
-          <div className="my-2 border-t border-dashed border-slate-400" />
-          <div className="space-y-0.5">
-            <div className="flex justify-between">
-              <span>Doctor Fee:</span>
-              <span>
-                {receipt.currency} {receipt.doctorFee.toLocaleString()}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span>Clinic Charge:</span>
-              <span>
-                {receipt.currency} {receipt.clinicServiceFee.toLocaleString()}
-              </span>
-            </div>
-            <div className="flex justify-between border-t border-dashed border-slate-400 pt-1 font-bold">
-              <span>TOTAL:</span>
-              <span>
-                {receipt.currency} {receipt.totalPayable.toLocaleString()}
-              </span>
-            </div>
-            {balanceDue > 0 && (
-              <>
-                <div className="flex justify-between text-[11px]">
-                  <span>Paid:</span>
-                  <span>
-                    {receipt.currency} {paidAmount.toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex justify-between text-[11px] font-bold">
-                  <span>Balance Due:</span>
-                  <span>
-                    {receipt.currency} {balanceDue.toLocaleString()}
-                  </span>
-                </div>
-              </>
-            )}
-            <div className="flex justify-between text-[11px]">
-              <span>Status:</span>
-              <span>
-                {receipt.paymentStatus} ({receipt.paymentMethod})
-              </span>
-            </div>
-          </div>
-
-          {isChit && qrSvg && (
-            <div className="mt-3 border-t border-dashed border-slate-400 pt-2 text-center">
-              <div className="text-[10px] font-bold">SCAN AT RECEPTION ON ARRIVAL</div>
-              <div
-                className="mx-auto my-1 flex justify-center"
-                dangerouslySetInnerHTML={{ __html: qrSvg }}
-              />
-              <div className="text-[10px] font-bold">{receipt.qrToken}</div>
-            </div>
-          )}
-
-          <div className="mt-2 border-t border-dashed border-slate-400 pt-2 text-center text-[10px] text-slate-600">
-            {receipt.receiptFooter}
-          </div>
+        {/* Exact 80mm / 58mm Thermal Paper Preview */}
+        <div className="flex justify-center overflow-hidden rounded-lg border border-dashed border-slate-300 bg-slate-100 p-2">
+          <iframe
+            title="Thermal receipt preview"
+            srcDoc={buildReceiptHtml(receipt, qrSvg, false)}
+            className="h-[60vh] w-[320px] rounded border border-slate-200 bg-white shadow-sm"
+          />
         </div>
 
         {bridgeMsg && (

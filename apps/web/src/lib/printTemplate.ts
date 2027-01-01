@@ -14,10 +14,16 @@ export interface PrintCopyFieldFlags {
   showPrintedTime: boolean;
 }
 
+export type BillDesignStyle = 'MODERN_WITH_LOGO' | 'MODERN_NO_LOGO' | 'CLASSIC_THERMAL';
+
 export interface PrintTemplateConfig {
+  billDesign: BillDesignStyle;
+  logoDataUrl: string;
   headerTitle: string;
   headerSubtitle: string;
+  headerLocation: string;
   footerText: string;
+  systemCredit: string;
   customerCopyTitle: string;
   officeCopyTitle: string;
   customerLayout: 'STANDARD' | 'COMPACT';
@@ -59,9 +65,13 @@ export const DEFAULT_OFFICE_FIELDS: PrintCopyFieldFlags = {
 };
 
 export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
+  billDesign: 'MODERN_NO_LOGO',
+  logoDataUrl: '',
   headerTitle: '',
-  headerSubtitle: '',
-  footerText: '',
+  headerSubtitle: 'CHANNELING CENTER',
+  headerLocation: '',
+  footerText: 'Thank you. Get well soon!',
+  systemCredit: 'PRINT X ADS .LK | 070 143 4949',
   customerCopyTitle: 'CUSTOMER COPY',
   officeCopyTitle: "DOCTOR'S COPY",
   customerLayout: 'STANDARD',
@@ -94,10 +104,28 @@ export function mergePrintTemplate(raw?: Partial<PrintTemplateConfig> | null): P
       officeFields: { ...DEFAULT_OFFICE_FIELDS },
     };
   }
+  const validDesigns: BillDesignStyle[] = [
+    'MODERN_WITH_LOGO',
+    'MODERN_NO_LOGO',
+    'CLASSIC_THERMAL',
+  ];
   return {
+    billDesign: validDesigns.includes(raw.billDesign as BillDesignStyle)
+      ? (raw.billDesign as BillDesignStyle)
+      : DEFAULT_PRINT_TEMPLATE.billDesign,
+    logoDataUrl: typeof raw.logoDataUrl === 'string' ? raw.logoDataUrl : '',
     headerTitle: typeof raw.headerTitle === 'string' ? raw.headerTitle : '',
-    headerSubtitle: typeof raw.headerSubtitle === 'string' ? raw.headerSubtitle : '',
-    footerText: typeof raw.footerText === 'string' ? raw.footerText : '',
+    headerSubtitle:
+      typeof raw.headerSubtitle === 'string'
+        ? raw.headerSubtitle
+        : DEFAULT_PRINT_TEMPLATE.headerSubtitle,
+    headerLocation: typeof raw.headerLocation === 'string' ? raw.headerLocation : '',
+    footerText:
+      typeof raw.footerText === 'string' ? raw.footerText : DEFAULT_PRINT_TEMPLATE.footerText,
+    systemCredit:
+      typeof raw.systemCredit === 'string'
+        ? raw.systemCredit
+        : DEFAULT_PRINT_TEMPLATE.systemCredit,
     customerCopyTitle:
       typeof raw.customerCopyTitle === 'string' && raw.customerCopyTitle.trim()
         ? raw.customerCopyTitle.trim()
