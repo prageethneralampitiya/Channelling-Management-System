@@ -13,6 +13,7 @@ import {
   ExternalLink,
   Globe,
   KeyRound,
+  MessageSquare,
   Package,
   Pill,
   ShieldCheck,
@@ -57,6 +58,35 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
   const [stockAlerts, setStockAlerts] = useState<any>(null);
   const [pharmacySales, setPharmacySales] = useState<any[]>([]);
 
+  // Clinic Owner / Super Admin SMS Alert Toggles
+  const canToggleOwnerSms =
+    roles.includes('CLINIC_OWNER') || roles.includes('SUPER_ADMIN');
+  const [smsPrefs, setSmsPrefs] = useState<{
+    enabled: boolean;
+    sendOnBooking: boolean;
+    sendOnDoctorArrived: boolean;
+    sendOnSessionCancelled: boolean;
+  } | null>(null);
+  const [savingSmsPref, setSavingSmsPref] = useState(false);
+
+  async function toggleOwnerSmsPref(
+    key: 'sendOnDoctorArrived' | 'sendOnSessionCancelled',
+    value: boolean,
+  ) {
+    setSavingSmsPref(true);
+    try {
+      const updated = await apiFetch('/sms/owner-preferences', {
+        method: 'PATCH',
+        body: JSON.stringify({ [key]: value }),
+      });
+      setSmsPrefs(updated);
+    } catch (err: any) {
+      setError(err.message || 'Failed to update SMS preference');
+    } finally {
+      setSavingSmsPref(false);
+    }
+  }
+
   useEffect(() => {
     setError('');
     apiFetch('/admin/overview')
@@ -73,7 +103,12 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
         .then(setPharmacySales)
         .catch(() => setPharmacySales([]));
     }
-  }, [tenantKey, isPharmacistOnly]);
+    if (canToggleOwnerSms) {
+      apiFetch('/sms/owner-preferences')
+        .then(setSmsPrefs)
+        .catch(() => setSmsPrefs(null));
+    }
+  }, [tenantKey, isPharmacistOnly, canToggleOwnerSms]);
 
   useEffect(() => {
     if (!twoFaSetup?.otpauthUri) {
@@ -488,6 +523,71 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
             <div className="text-[11px] text-slate-400">
               Refunds: {currency} {overview.financialSummary.totalRefunds.toLocaleString()}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clinic Owner SMS Alert Controls */}
+      {canToggleOwnerSms && smsPrefs && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <MessageSquare className="h-4 w-4 text-teal-600" /> Patient SMS Notifications
+              </h3>
+              <p className="text-xs text-slate-500">
+                Turn automatic doctor arrival reminders and session cancellation alerts ON or OFF.
+              </p>
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                smsPrefs.enabled
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              Gateway: {smsPrefs.enabled ? 'Active' : 'Disabled'}
+            </span>
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3">
+              <div>
+                <div className="text-xs font-semibold text-slate-900">
+                  Doctor Arrived Reminder SMS
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Notify unpaid booked patients when reception marks the doctor as arrived.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={savingSmsPref}
+                checked={smsPrefs.sendOnDoctorArrived}
+                onChange={(e) => void toggleOwnerSmsPref('sendOnDoctorArrived', e.target.checked)}
+                className="h-4 w-4 accent-teal-600"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3">
+              <div>
+                <div className="text-xs font-semibold text-slate-900">
+                  Session Cancelled SMS
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Notify booked patients when a doctor cancels today&apos;s session.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={savingSmsPref}
+                checked={smsPrefs.sendOnSessionCancelled}
+                onChange={(e) =>
+                  void toggleOwnerSmsPref('sendOnSessionCancelled', e.target.checked)
+                }
+                className="h-4 w-4 accent-teal-600"
+              />
+            </label>
           </div>
         </div>
       )}

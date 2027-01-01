@@ -201,6 +201,9 @@ function ReceptionPortalContent() {
   const [bridgeConnected, setBridgeConnected] = useState(false);
   const [multiCopyJob, setMultiCopyJob] = useState<MultiCopyPrintJob | null>(null);
   const multiCopyTriggerRef = useRef<() => void>(() => {});
+  const [showCancelSessionModal, setShowCancelSessionModal] = useState(false);
+  const [rescheduledTimeInput, setRescheduledTimeInput] = useState('');
+  const [cancellingSession, setCancellingSession] = useState(false);
 
   // Load persisted default session times & instant print preference from localStorage
   useEffect(() => {
@@ -641,20 +644,52 @@ function ReceptionPortalContent() {
     arrivalTime?: string;
     expectedStartTime?: string;
     sessionEndTime?: string;
+    rescheduledTime?: string;
   }) {
     if (!activeSession) return;
     try {
       setError('');
-      await apiFetch(`/sessions/${activeSession.id}`, {
+      const res = await apiFetch<any>(`/sessions/${activeSession.id}`, {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
-      setMessage(patch.markArrived ? 'Doctor marked as arrived.' : 'Session updated.');
+      const notified = Number(res?.smsNotifiedCount || 0);
+      if (patch.markArrived) {
+        setMessage(
+          notified > 0
+            ? `Doctor marked as arrived — reminder SMS sent to ${notified} unpaid booked patient(s).`
+            : 'Doctor marked as arrived.',
+        );
+      } else if (patch.status === 'CANCELLED') {
+        setMessage(
+          notified > 0
+            ? `Session cancelled — SMS sent to ${notified} booked patient(s)${patch.rescheduledTime?.trim() ? ` with new time (${patch.rescheduledTime.trim()})` : ''}.`
+            : 'Session cancelled.',
+        );
+      } else {
+        setMessage('Session updated.');
+      }
       setEditingTime(false);
       await loadDashboard();
       await loadQueue(activeSession.id);
     } catch (err: any) {
       setError(err.message);
+    }
+  }
+
+  async function handleConfirmCancelSession(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeSession) return;
+    setCancellingSession(true);
+    try {
+      await updateActiveSession({
+        status: 'CANCELLED',
+        rescheduledTime: rescheduledTimeInput.trim() || undefined,
+      });
+      setShowCancelSessionModal(false);
+      setRescheduledTimeInput('');
+    } finally {
+      setCancellingSession(false);
     }
   }
 
@@ -1389,10 +1424,24 @@ function ReceptionPortalContent() {
                   <button
                     type="button"
                     onClick={() => updateActiveSession({ status: 'CLOSED' })}
-                    className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-1 font-semibold text-rose-700 hover:bg-rose-100"
+                    className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 font-semibold text-[#334155] hover:bg-[#f8fafc]"
                   >
                     <XCircle className="h-3 w-3" /> Close
                   </button>
+
+                  {activeSession.status !== 'CANCELLED' && activeSession.status !== 'CLOSED' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRescheduledTimeInput('');
+                        setShowCancelSessionModal(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-1 font-semibold text-rose-700 hover:bg-rose-100"
+                      title="Doctor not arriving today — cancel session & notify booked patients via SMS"
+                    >
+                      <Ban className="h-3 w-3" /> Cancel Session
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2520,6 +2569,68 @@ function ReceptionPortalContent() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ===== CANCEL DOCTOR SESSION MODAL (WITH OPTIONAL NEW TIME FOR SMS) ===== */}
+      {showCancelSessionModal && activeSession && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <form
+            onSubmit={handleConfirmCancelSession}
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Cancel Session — {activeSession.doctor?.fullName}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  All active booked patients will be cancelled and notified via SMS.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCancelSessionModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                New Available Time for Doctor (Optional)
+              </label>
+              <input
+                value={rescheduledTimeInput}
+                onChange={(e) => setRescheduledTimeInput(e.target.value)}
+                placeholder="e.g. Tomorrow 5:00 PM (leave blank if no new time)"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-[#2f7f73] focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                {rescheduledTimeInput.trim()
+                  ? `SMS will include: "New available time: ${rescheduledTimeInput.trim()}"`
+                  : 'Left blank — SMS will NOT mention any rescheduled time.'}
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowCancelSessionModal(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={cancellingSession}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {cancellingSession ? 'Cancelling & Sending SMS...' : 'Cancel Session & Send SMS'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

@@ -12,9 +12,17 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { IsBoolean, IsDateString, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
-import { OnlinePaymentPolicy, RoleCode, SessionStatus } from '@prisma/client';
+import {
+  AppointmentStatus,
+  OnlinePaymentPolicy,
+  PaymentStatus,
+  QueueStatus,
+  RoleCode,
+  SessionStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
+import { SmsService } from '../sms/sms.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -104,6 +112,10 @@ class UpdateSessionStatusDto {
   @IsInt()
   @Min(1)
   maxPatients?: number;
+
+  @IsOptional()
+  @IsString()
+  rescheduledTime?: string;
 }
 
 @Controller('sessions')
@@ -111,6 +123,7 @@ export class SessionsController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly queueService: QueueService,
+    private readonly smsService: SmsService,
   ) {}
 
   // Public endpoint for patient online booking portal
@@ -230,6 +243,10 @@ export class SessionsController {
     const tenantId = await resolveTenantId(user, this.prisma);
     const existing = await this.prisma.doctorSession.findFirst({
       where: { id, tenantId },
+      include: {
+        doctor: { select: { fullName: true } },
+        tenant: { select: { name: true } },
+      },
     });
     if (!existing) throw new NotFoundException('Session not found');
 
@@ -284,8 +301,102 @@ export class SessionsController {
       },
     });
 
+    let smsNotifiedCount = 0;
+
+    // 1. Doctor Arrived -> remind all UNPAID BOOKED patients via SMS (if enabled in Owner/Super Admin settings)
+    if (dto.markArrived && !existing.actualArrivalTime) {
+      try {
+        const bookedAppointments = await this.prisma.appointment.findMany({
+          where: {
+            tenantId,
+            sessionId: id,
+            queueEntry: { status: QueueStatus.BOOKED },
+          },
+          include: {
+            patient: { select: { fullName: true, mobile: true } },
+            queueEntry: { select: { queueNumber: true } },
+            payments: {
+              where: { status: { in: [PaymentStatus.PAID, PaymentStatus.PARTIALLY_PAID] } },
+              select: { amount: true },
+            },
+          },
+        });
+
+        for (const appt of bookedAppointments) {
+          const totalPaid = appt.payments.reduce((sum, p) => sum + Number(p.amount), 0);
+          const totalPayable = Number(appt.totalPayable);
+          if (totalPayable > 0 && totalPaid >= totalPayable - 0.01) continue; // Already paid
+          const res = await this.smsService.sendDoctorArrivedReminderSms({
+            tenantId,
+            clinicName: existing.tenant.name,
+            patientName: appt.patient.fullName,
+            patientMobile: appt.patient.mobile,
+            doctorName: existing.doctor.fullName,
+            sessionLabel: updated.label,
+            sessionDate: updated.sessionDate,
+            sessionStartTime: updated.expectedStartTime,
+            sessionEndTime: updated.sessionEndTime,
+            queueNumber: appt.queueEntry?.queueNumber ?? 0,
+          });
+          if (res.ok) smsNotifiedCount += 1;
+        }
+      } catch {
+        // Never fail doctor arrival due to SMS error
+      }
+    }
+
+    // 2. Session Cancelled (doctor not arriving) -> cancel active appointments & notify booked/waiting patients
+    if (dto.status === SessionStatus.CANCELLED && existing.status !== SessionStatus.CANCELLED) {
+      try {
+        const affected = await this.prisma.appointment.findMany({
+          where: {
+            tenantId,
+            sessionId: id,
+            queueEntry: {
+              status: { in: [QueueStatus.BOOKED, QueueStatus.WAITING, QueueStatus.SKIPPED] },
+            },
+          },
+          include: {
+            patient: { select: { fullName: true, mobile: true } },
+            queueEntry: { select: { id: true, queueNumber: true } },
+          },
+        });
+
+        if (affected.length > 0) {
+          const apptIds = affected.map((a) => a.id);
+          const qeIds = affected.map((a) => a.queueEntry?.id).filter(Boolean) as string[];
+          await this.prisma.$transaction([
+            this.prisma.appointment.updateMany({
+              where: { id: { in: apptIds } },
+              data: { status: AppointmentStatus.CANCELLED },
+            }),
+            this.prisma.queueEntry.updateMany({
+              where: { id: { in: qeIds } },
+              data: { status: QueueStatus.CANCELLED },
+            }),
+          ]);
+        }
+
+        for (const appt of affected) {
+          const res = await this.smsService.sendSessionCancelledSms({
+            tenantId,
+            clinicName: existing.tenant.name,
+            patientName: appt.patient.fullName,
+            patientMobile: appt.patient.mobile,
+            doctorName: existing.doctor.fullName,
+            sessionDate: updated.sessionDate,
+            queueNumber: appt.queueEntry?.queueNumber ?? 0,
+            rescheduledTime: dto.rescheduledTime,
+          });
+          if (res.ok) smsNotifiedCount += 1;
+        }
+      } catch {
+        // Never fail cancellation due to SMS error
+      }
+    }
+
     await this.queueService.recalculateAndBroadcast(tenantId, updated.branchId, updated.id);
-    return updated;
+    return { ...updated, smsNotifiedCount };
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

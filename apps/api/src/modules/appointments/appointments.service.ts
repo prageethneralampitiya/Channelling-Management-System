@@ -296,6 +296,8 @@ export class AppointmentsService {
         doctorName: result.session.doctor.fullName,
         sessionLabel: result.session.label,
         sessionDate: result.session.sessionDate,
+        sessionStartTime: result.session.expectedStartTime,
+        sessionEndTime: result.session.sessionEndTime,
         queueNumber: result.queueEntry.queueNumber,
         channelChitNumber: result.appointment.channelChitNumber,
         qrToken: result.appointment.qrToken,

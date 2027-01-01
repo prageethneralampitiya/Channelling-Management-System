@@ -26,11 +26,21 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
     provider: 'DEMO',
     enabled: true,
     sendOnBooking: true,
+    sendOnDoctorArrived: true,
+    sendOnSessionCancelled: true,
     requireOnlineOtp: true,
     senderId: 'ClinicCMS',
     apiKey: '',
     userId: '',
     endpointUrl: '',
+    bookingTemplate:
+      '{clinicName}: Booking Confirmed! Queue #{queueNumber} | Dr. {doctorName} | Date: {sessionDate} | Time: {sessionTime} | Chit: {chitNo} | {paymentNote}',
+    doctorArrivedTemplate:
+      '{clinicName}: Reminder - Dr. {doctorName} has arrived ({sessionTime}). Your Queue #{queueNumber}. Please come to reception to complete payment and join the queue.',
+    sessionCancelledTemplate:
+      "{clinicName}: Notice - Dr. {doctorName}'s session on {sessionDate} has been cancelled today. Sorry for the inconvenience.",
+    sessionCancelledRescheduledTemplate:
+      "{clinicName}: Notice - Dr. {doctorName}'s session on {sessionDate} has been cancelled. New available time: {newTime}. Sorry for the inconvenience.",
   });
   const [smsHasKey, setSmsHasKey] = useState(false);
   const [smsLogs, setSmsLogs] = useState<any[]>([]);
@@ -65,11 +75,18 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
           provider: smsData.config.provider || 'DEMO',
           enabled: smsData.config.enabled ?? true,
           sendOnBooking: smsData.config.sendOnBooking ?? true,
+          sendOnDoctorArrived: smsData.config.sendOnDoctorArrived ?? true,
+          sendOnSessionCancelled: smsData.config.sendOnSessionCancelled ?? true,
           requireOnlineOtp: smsData.config.requireOnlineOtp ?? true,
           senderId: smsData.config.senderId || 'ClinicCMS',
           apiKey: '',
           userId: smsData.config.userId || '',
           endpointUrl: smsData.config.endpointUrl || '',
+          bookingTemplate: smsData.config.bookingTemplate || '',
+          doctorArrivedTemplate: smsData.config.doctorArrivedTemplate || '',
+          sessionCancelledTemplate: smsData.config.sessionCancelledTemplate || '',
+          sessionCancelledRescheduledTemplate:
+            smsData.config.sessionCancelledRescheduledTemplate || '',
         });
         setSmsHasKey(Boolean(smsData.config.hasApiKey));
         setSmsLogs(smsData.logs || []);
@@ -397,12 +414,103 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
             <label className="flex items-center gap-2 font-medium text-slate-700">
               <input
                 type="checkbox"
+                checked={smsForm.sendOnDoctorArrived}
+                onChange={(e) => setSmsForm({ ...smsForm, sendOnDoctorArrived: e.target.checked })}
+                className="accent-teal-600"
+              />
+              Send Doctor Arrived Reminder SMS (Unpaid Booked)
+            </label>
+            <label className="flex items-center gap-2 font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={smsForm.sendOnSessionCancelled}
+                onChange={(e) =>
+                  setSmsForm({ ...smsForm, sendOnSessionCancelled: e.target.checked })
+                }
+                className="accent-teal-600"
+              />
+              Send Session Cancelled SMS
+            </label>
+            <label className="flex items-center gap-2 font-medium text-slate-700">
+              <input
+                type="checkbox"
                 checked={smsForm.requireOnlineOtp}
                 onChange={(e) => setSmsForm({ ...smsForm, requireOnlineOtp: e.target.checked })}
                 className="accent-teal-600"
               />
               Require Mobile OTP for Online Booking
             </label>
+          </div>
+
+          {/* Customizable SMS Message Templates (Super Admin) */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <div>
+              <div className="text-xs font-bold text-slate-900">
+                Customize SMS Message Templates
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Available placeholders:{' '}
+                <code className="rounded bg-white px-1 py-0.5 text-[10px]">
+                  {'{clinicName} {patientName} {queueNumber} {doctorName} {sessionDate} {sessionTime} {chitNo} {qrToken} {totalPayable} {paymentNote} {newTime}'}
+                </code>
+              </p>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <div>
+                <label className="block font-semibold text-slate-700">
+                  1. Appointment Booked SMS
+                </label>
+                <textarea
+                  rows={3}
+                  value={smsForm.bookingTemplate}
+                  onChange={(e) => setSmsForm({ ...smsForm, bookingTemplate: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700">
+                  2. Doctor Arrived Reminder SMS (Unpaid Booked Patients)
+                </label>
+                <textarea
+                  rows={3}
+                  value={smsForm.doctorArrivedTemplate}
+                  onChange={(e) =>
+                    setSmsForm({ ...smsForm, doctorArrivedTemplate: e.target.value })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700">
+                  3. Session Cancelled SMS (No New Time Given)
+                </label>
+                <textarea
+                  rows={3}
+                  value={smsForm.sessionCancelledTemplate}
+                  onChange={(e) =>
+                    setSmsForm({ ...smsForm, sessionCancelledTemplate: e.target.value })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700">
+                  4. Session Cancelled SMS (With New Time {'{newTime}'})
+                </label>
+                <textarea
+                  rows={3}
+                  value={smsForm.sessionCancelledRescheduledTemplate}
+                  onChange={(e) =>
+                    setSmsForm({
+                      ...smsForm,
+                      sessionCancelledRescheduledTemplate: e.target.value,
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">

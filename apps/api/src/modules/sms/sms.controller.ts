@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
 import { RoleCode } from '@prisma/client';
 import { SmsProviderType, SmsService } from './sms.service';
@@ -24,6 +24,14 @@ class UpdateSmsConfigDto {
 
   @IsOptional()
   @IsBoolean()
+  sendOnDoctorArrived?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  sendOnSessionCancelled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   requireOnlineOtp?: boolean;
 
   @IsOptional()
@@ -41,6 +49,32 @@ class UpdateSmsConfigDto {
   @IsOptional()
   @IsString()
   endpointUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  bookingTemplate?: string;
+
+  @IsOptional()
+  @IsString()
+  doctorArrivedTemplate?: string;
+
+  @IsOptional()
+  @IsString()
+  sessionCancelledTemplate?: string;
+
+  @IsOptional()
+  @IsString()
+  sessionCancelledRescheduledTemplate?: string;
+}
+
+class OwnerSmsPreferencesDto {
+  @IsOptional()
+  @IsBoolean()
+  sendOnDoctorArrived?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  sendOnSessionCancelled?: boolean;
 }
 
 class TestSmsDto {
@@ -86,6 +120,40 @@ export class SmsController {
       ...updated,
       hasApiKey: Boolean(updated.apiKey),
       apiKey: updated.apiKey ? '••••••••' : '',
+    };
+  }
+
+  @Get('owner-preferences')
+  async getOwnerPreferences(@CurrentUser() user: AuthUser) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    const config = await this.smsService.getGatewayConfig(tenantId);
+    return {
+      enabled: config.enabled,
+      sendOnBooking: config.sendOnBooking,
+      sendOnDoctorArrived: config.sendOnDoctorArrived,
+      sendOnSessionCancelled: config.sendOnSessionCancelled,
+    };
+  }
+
+  @Patch('owner-preferences')
+  async updateOwnerPreferences(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: OwnerSmsPreferencesDto,
+  ) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    const updated = await this.smsService.saveGatewayConfig(tenantId, {
+      ...(dto.sendOnDoctorArrived !== undefined
+        ? { sendOnDoctorArrived: dto.sendOnDoctorArrived }
+        : {}),
+      ...(dto.sendOnSessionCancelled !== undefined
+        ? { sendOnSessionCancelled: dto.sendOnSessionCancelled }
+        : {}),
+    });
+    return {
+      enabled: updated.enabled,
+      sendOnBooking: updated.sendOnBooking,
+      sendOnDoctorArrived: updated.sendOnDoctorArrived,
+      sendOnSessionCancelled: updated.sendOnSessionCancelled,
     };
   }
 

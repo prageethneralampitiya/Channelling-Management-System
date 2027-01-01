@@ -14,11 +14,53 @@ export interface SmsGatewayConfig {
   provider: SmsProviderType;
   enabled: boolean;
   sendOnBooking: boolean;
+  sendOnDoctorArrived: boolean;
+  sendOnSessionCancelled: boolean;
   requireOnlineOtp: boolean;
   senderId: string;
   apiKey: string;
   userId?: string; // Notify.lk user_id or Twilio Account SID
   endpointUrl?: string; // Custom webhook URL
+  bookingTemplate: string;
+  doctorArrivedTemplate: string;
+  sessionCancelledTemplate: string;
+  sessionCancelledRescheduledTemplate: string;
+}
+
+export const DEFAULT_SMS_TEMPLATES = {
+  bookingTemplate:
+    '{clinicName}: Booking Confirmed! Queue #{queueNumber} | Dr. {doctorName} | Date: {sessionDate} | Time: {sessionTime} | Chit: {chitNo} | {paymentNote}',
+  doctorArrivedTemplate:
+    '{clinicName}: Reminder - Dr. {doctorName} has arrived ({sessionTime}). Your Queue #{queueNumber}. Please come to reception to complete payment and join the queue.',
+  sessionCancelledTemplate:
+    '{clinicName}: Notice - Dr. {doctorName}\'s session on {sessionDate} has been cancelled today. Sorry for the inconvenience.',
+  sessionCancelledRescheduledTemplate:
+    '{clinicName}: Notice - Dr. {doctorName}\'s session on {sessionDate} has been cancelled. New available time: {newTime}. Sorry for the inconvenience.',
+};
+
+function renderSmsTemplate(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (_, key) =>
+    vars[key] !== undefined && vars[key] !== null ? String(vars[key]) : '',
+  );
+}
+
+function formatTimeRange(start?: Date | null, end?: Date | null, fallbackLabel = ''): string {
+  const fmt = (d?: Date | null) => {
+    if (!d) return '';
+    const dt = new Date(d);
+    if (Number.isNaN(dt.getTime())) return '';
+    return dt.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'Asia/Colombo',
+    });
+  };
+  const s = fmt(start);
+  const e = fmt(end);
+  if (s && e) return `${s} - ${e}`;
+  if (s) return s;
+  return fallbackLabel;
 }
 
 const SMS_SETTING_KEY = 'sms.gateway_config';
@@ -67,11 +109,14 @@ export class SmsService {
       provider: validProviders.includes(envProvider) ? envProvider : 'DEMO',
       enabled: process.env.SMS_ENABLED !== 'false',
       sendOnBooking: true,
+      sendOnDoctorArrived: true,
+      sendOnSessionCancelled: true,
       requireOnlineOtp: true,
       senderId: process.env.SMS_SENDER_ID || 'ClinicCMS',
       apiKey: process.env.SMS_API_KEY || '',
       userId: process.env.SMS_USER_ID || '',
       endpointUrl: process.env.SMS_ENDPOINT_URL || '',
+      ...DEFAULT_SMS_TEMPLATES,
     };
   }
 
@@ -88,11 +133,21 @@ export class SmsService {
       provider: v.provider || envDefaults.provider,
       enabled: v.enabled ?? envDefaults.enabled,
       sendOnBooking: v.sendOnBooking ?? true,
+      sendOnDoctorArrived: v.sendOnDoctorArrived ?? true,
+      sendOnSessionCancelled: v.sendOnSessionCancelled ?? true,
       requireOnlineOtp: v.requireOnlineOtp ?? true,
       senderId: (v.senderId ?? envDefaults.senderId) || 'ClinicCMS',
       apiKey: v.apiKey ?? envDefaults.apiKey,
       userId: v.userId ?? envDefaults.userId ?? '',
       endpointUrl: v.endpointUrl ?? envDefaults.endpointUrl ?? '',
+      bookingTemplate: v.bookingTemplate?.trim() || DEFAULT_SMS_TEMPLATES.bookingTemplate,
+      doctorArrivedTemplate:
+        v.doctorArrivedTemplate?.trim() || DEFAULT_SMS_TEMPLATES.doctorArrivedTemplate,
+      sessionCancelledTemplate:
+        v.sessionCancelledTemplate?.trim() || DEFAULT_SMS_TEMPLATES.sessionCancelledTemplate,
+      sessionCancelledRescheduledTemplate:
+        v.sessionCancelledRescheduledTemplate?.trim() ||
+        DEFAULT_SMS_TEMPLATES.sessionCancelledRescheduledTemplate,
     };
   }
 
@@ -105,6 +160,8 @@ export class SmsService {
       provider: patch.provider ?? existing.provider,
       enabled: patch.enabled ?? existing.enabled,
       sendOnBooking: patch.sendOnBooking ?? existing.sendOnBooking,
+      sendOnDoctorArrived: patch.sendOnDoctorArrived ?? existing.sendOnDoctorArrived,
+      sendOnSessionCancelled: patch.sendOnSessionCancelled ?? existing.sendOnSessionCancelled,
       requireOnlineOtp: patch.requireOnlineOtp ?? existing.requireOnlineOtp,
       senderId: patch.senderId !== undefined ? patch.senderId.trim() : existing.senderId,
       // Keep existing apiKey if frontend sends empty string when not changing secret
@@ -115,6 +172,23 @@ export class SmsService {
       userId: patch.userId !== undefined ? patch.userId.trim() : existing.userId,
       endpointUrl:
         patch.endpointUrl !== undefined ? patch.endpointUrl.trim() : existing.endpointUrl,
+      bookingTemplate:
+        patch.bookingTemplate !== undefined
+          ? patch.bookingTemplate.trim() || DEFAULT_SMS_TEMPLATES.bookingTemplate
+          : existing.bookingTemplate,
+      doctorArrivedTemplate:
+        patch.doctorArrivedTemplate !== undefined
+          ? patch.doctorArrivedTemplate.trim() || DEFAULT_SMS_TEMPLATES.doctorArrivedTemplate
+          : existing.doctorArrivedTemplate,
+      sessionCancelledTemplate:
+        patch.sessionCancelledTemplate !== undefined
+          ? patch.sessionCancelledTemplate.trim() || DEFAULT_SMS_TEMPLATES.sessionCancelledTemplate
+          : existing.sessionCancelledTemplate,
+      sessionCancelledRescheduledTemplate:
+        patch.sessionCancelledRescheduledTemplate !== undefined
+          ? patch.sessionCancelledRescheduledTemplate.trim() ||
+            DEFAULT_SMS_TEMPLATES.sessionCancelledRescheduledTemplate
+          : existing.sessionCancelledRescheduledTemplate,
     };
 
     await this.prisma.clinicSetting.upsert({
@@ -336,6 +410,8 @@ export class SmsService {
     doctorName: string;
     sessionLabel: string;
     sessionDate: Date;
+    sessionStartTime?: Date | null;
+    sessionEndTime?: Date | null;
     queueNumber: number;
     channelChitNumber: string;
     qrToken: string;
@@ -351,21 +427,132 @@ export class SmsService {
     const dateStr = new Date(params.sessionDate).toLocaleDateString('en-GB', {
       day: '2-digit',
       month: 'short',
+      year: 'numeric',
     });
+    const sessionTime = formatTimeRange(
+      params.sessionStartTime,
+      params.sessionEndTime,
+      params.sessionLabel,
+    );
     const payNote = params.isPaid
       ? 'PAID'
       : `Pay ${params.currency} ${params.totalPayable.toLocaleString()} at reception`;
 
-    const message =
-      `${params.clinicName}: Chit confirmed for ${params.patientName}. ` +
-      `Dr. ${params.doctorName} (${params.sessionLabel}, ${dateStr}). ` +
-      `Queue #${params.queueNumber}. Chit: ${params.channelChitNumber}, QR: ${params.qrToken}. ${payNote}.`;
+    const message = renderSmsTemplate(config.bookingTemplate, {
+      clinicName: params.clinicName,
+      patientName: params.patientName,
+      doctorName: params.doctorName,
+      sessionLabel: params.sessionLabel,
+      sessionDate: dateStr,
+      sessionTime,
+      queueNumber: params.queueNumber,
+      chitNo: params.channelChitNumber,
+      qrToken: params.qrToken,
+      totalPayable: `${params.currency} ${params.totalPayable.toLocaleString()}`,
+      paymentNote: payNote,
+    });
 
     return this.sendSms({
       tenantId: params.tenantId,
       to: params.patientMobile,
       message,
       eventType: 'BOOKING_CONFIRMED',
+    });
+  }
+
+  /**
+   * Sends Doctor Arrived reminder SMS to an unpaid booked patient.
+   */
+  async sendDoctorArrivedReminderSms(params: {
+    tenantId: string;
+    clinicName: string;
+    patientName: string;
+    patientMobile: string;
+    doctorName: string;
+    sessionLabel: string;
+    sessionDate: Date;
+    sessionStartTime?: Date | null;
+    sessionEndTime?: Date | null;
+    queueNumber: number;
+  }) {
+    const config = await this.getGatewayConfig(params.tenantId);
+    if (!config.enabled || !config.sendOnDoctorArrived) {
+      return { ok: false, mode: 'SKIPPED' as const };
+    }
+
+    const dateStr = new Date(params.sessionDate).toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    const sessionTime = formatTimeRange(
+      params.sessionStartTime,
+      params.sessionEndTime,
+      params.sessionLabel,
+    );
+
+    const message = renderSmsTemplate(config.doctorArrivedTemplate, {
+      clinicName: params.clinicName,
+      patientName: params.patientName,
+      doctorName: params.doctorName,
+      sessionLabel: params.sessionLabel,
+      sessionDate: dateStr,
+      sessionTime,
+      queueNumber: params.queueNumber,
+    });
+
+    return this.sendSms({
+      tenantId: params.tenantId,
+      to: params.patientMobile,
+      message,
+      eventType: 'DOCTOR_ARRIVED_REMINDER',
+    });
+  }
+
+  /**
+   * Sends Session Cancelled SMS to a booked patient.
+   * If rescheduledTime is blank, uses sessionCancelledTemplate (zero time mention!).
+   * If rescheduledTime is provided, uses sessionCancelledRescheduledTemplate with {newTime}.
+   */
+  async sendSessionCancelledSms(params: {
+    tenantId: string;
+    clinicName: string;
+    patientName: string;
+    patientMobile: string;
+    doctorName: string;
+    sessionDate: Date;
+    queueNumber: number;
+    rescheduledTime?: string;
+  }) {
+    const config = await this.getGatewayConfig(params.tenantId);
+    if (!config.enabled || !config.sendOnSessionCancelled) {
+      return { ok: false, mode: 'SKIPPED' as const };
+    }
+
+    const dateStr = new Date(params.sessionDate).toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    const cleanNewTime = (params.rescheduledTime || '').trim();
+    const template = cleanNewTime
+      ? config.sessionCancelledRescheduledTemplate
+      : config.sessionCancelledTemplate;
+
+    const message = renderSmsTemplate(template, {
+      clinicName: params.clinicName,
+      patientName: params.patientName,
+      doctorName: params.doctorName,
+      sessionDate: dateStr,
+      queueNumber: params.queueNumber,
+      newTime: cleanNewTime,
+    });
+
+    return this.sendSms({
+      tenantId: params.tenantId,
+      to: params.patientMobile,
+      message,
+      eventType: 'SESSION_CANCELLED',
     });
   }
 
