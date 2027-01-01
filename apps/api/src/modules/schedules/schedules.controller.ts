@@ -124,6 +124,12 @@ class GenerateSessionsDto {
   @IsOptional()
   @IsString()
   date?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(14)
+  days?: number;
 }
 
 function combineDateAndTime(dateIso: string, hhmm: string): Date {
@@ -161,7 +167,7 @@ export class SchedulesController {
     });
   }
 
-  @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
   @Post()
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateScheduleDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -195,7 +201,7 @@ export class SchedulesController {
     });
   }
 
-  @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
   @Patch(':id')
   async update(
     @CurrentUser() user: AuthUser,
@@ -227,7 +233,7 @@ export class SchedulesController {
     });
   }
 
-  @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER)
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
   @Delete(':id')
   async remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -239,7 +245,7 @@ export class SchedulesController {
     return { deleted: true, id };
   }
 
-  @Roles(RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
   @Post('generate')
   async generateSessions(@CurrentUser() user: AuthUser, @Body() dto: GenerateSessionsDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -308,6 +314,81 @@ export class SchedulesController {
       createdCount: createdSessions.length,
       skippedCount,
       createdSessions,
+    };
+  }
+
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
+  @Post('generate-week')
+  async generateWeekSessions(@CurrentUser() user: AuthUser, @Body() dto: GenerateSessionsDto) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    const branchFilter = getBranchFilter(user);
+    const startDate = toUtcDateOnly(dto.date);
+    const totalDays = dto.days ?? 7;
+
+    const allSchedules = await this.prisma.doctorSchedule.findMany({
+      where: {
+        tenantId,
+        isActive: true,
+        ...(branchFilter ? { branchId: branchFilter } : {}),
+      },
+    });
+
+    let createdCount = 0;
+    let skippedCount = 0;
+
+    for (let offset = 0; offset < totalDays; offset++) {
+      const targetDate = new Date(startDate.getTime() + offset * 86400000);
+      const dateIso = targetDate.toISOString().slice(0, 10);
+      const dow = targetDate.getUTCDay();
+      const daySchedules = allSchedules.filter((s) => s.dayOfWeek === dow);
+
+      for (const sch of daySchedules) {
+        const existing = await this.prisma.doctorSession.findFirst({
+          where: {
+            tenantId,
+            sessionDate: targetDate,
+            OR: [
+              { scheduleId: sch.id },
+              {
+                doctorId: sch.doctorId,
+                branchId: sch.branchId,
+                label: sch.label,
+              },
+            ],
+          },
+          select: { id: true },
+        });
+
+        if (existing) {
+          skippedCount++;
+          continue;
+        }
+
+        await this.prisma.doctorSession.create({
+          data: {
+            tenantId,
+            branchId: sch.branchId,
+            doctorId: sch.doctorId,
+            scheduleId: sch.id,
+            label: sch.label,
+            sessionDate: targetDate,
+            arrivalTime: combineDateAndTime(dateIso, sch.arrivalTime),
+            expectedStartTime: combineDateAndTime(dateIso, sch.expectedStartTime),
+            sessionEndTime: combineDateAndTime(dateIso, sch.sessionEndTime),
+            avgConsultationMins: sch.avgConsultationMins,
+            maxPatients: sch.maxPatients,
+            onlinePaymentPolicy: sch.onlinePaymentPolicy,
+          },
+        });
+        createdCount++;
+      }
+    }
+
+    return {
+      startDate: startDate.toISOString().slice(0, 10),
+      days: totalDays,
+      createdCount,
+      skippedCount,
     };
   }
 }

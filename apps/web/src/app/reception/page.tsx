@@ -139,7 +139,11 @@ function isEndAfterStart(start: string, end: string) {
 
 function ReceptionPortalContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [activeView, setActiveView] = useState<'desk' | 'doctors'>('desk');
+  const [activeView, setActiveView] = useState<'desk' | 'doctors' | 'timetable'>('desk');
+  const [selectedScheduleDate, setSelectedScheduleDate] = useState<string>(() => todayIsoDate());
+  const [weeklySchedules, setWeeklySchedules] = useState<any[]>([]);
+  const [selectedDow, setSelectedDow] = useState<number>(() => new Date().getDay());
+  const [generatingWeek, setGeneratingWeek] = useState(false);
   const [branches, setBranches] = useState<any[]>([]);
   const [doctors, setDoctors] = useState<any[]>([]);
   const [sessions, setSessions] = useState<any[]>([]);
@@ -591,6 +595,208 @@ function ReceptionPortalContent() {
     [onlineNotifs, seenNotifIds],
   );
 
+  // ---- 7-Day Week & Weekly Timetable helpers ----
+  const DOW_LABELS = [
+    { dow: 0, short: 'Sun', full: 'Sunday' },
+    { dow: 1, short: 'Mon', full: 'Monday' },
+    { dow: 2, short: 'Tue', full: 'Tuesday' },
+    { dow: 3, short: 'Wed', full: 'Wednesday' },
+    { dow: 4, short: 'Thu', full: 'Thursday' },
+    { dow: 5, short: 'Fri', full: 'Friday' },
+    { dow: 6, short: 'Sat', full: 'Saturday' },
+  ];
+
+  const next7Days = useMemo(() => {
+    const base = new Date();
+    base.setHours(0, 0, 0, 0);
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(base);
+      d.setDate(base.getDate() + i);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      const iso = `${y}-${m}-${day}`;
+      const dow = d.getDay();
+      const weekday = d.toLocaleDateString('en-US', { weekday: 'short' });
+      const dayNum = d.getDate();
+      const monthShort = d.toLocaleDateString('en-US', { month: 'short' });
+      return {
+        iso,
+        dow,
+        weekday,
+        dayNum,
+        monthShort,
+        isToday: i === 0,
+        label: i === 0 ? `Today (${dayNum})` : `${weekday} ${dayNum}`,
+      };
+    });
+  }, []);
+
+  const getSessionIsoDate = (s: any) =>
+    typeof s?.sessionDate === 'string'
+      ? s.sessionDate.slice(0, 10)
+      : new Date(s?.sessionDate).toISOString().slice(0, 10);
+
+  const selectedDateSessions = useMemo(
+    () => sessions.filter((s) => getSessionIsoDate(s) === selectedScheduleDate),
+    [sessions, selectedScheduleDate],
+  );
+
+  const deskSessions = useMemo(() => {
+    const todayIso = todayIsoDate();
+    const todays = sessions.filter((s) => getSessionIsoDate(s) === todayIso);
+    return todays.length > 0 ? todays : sessions;
+  }, [sessions]);
+
+  async function loadWeeklySchedules() {
+    try {
+      const list = await apiFetch<any[]>('/schedules');
+      setWeeklySchedules(Array.isArray(list) ? list : []);
+    } catch {
+      // ignore
+    }
+  }
+
+  useEffect(() => {
+    loadWeeklySchedules();
+  }, []);
+
+  async function handleGenerateNext7Days() {
+    setGeneratingWeek(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await apiFetch<{ createdCount: number; skippedCount: number }>(
+        '/schedules/generate-week',
+        {
+          method: 'POST',
+          body: JSON.stringify({ date: todayIsoDate(), days: 7 }),
+        },
+      );
+      await loadDashboard();
+      setMessage(
+        res.createdCount > 0
+          ? `Weekly timetable applied: created ${res.createdCount} session(s) across the next 7 days (${res.skippedCount} already scheduled).`
+          : `All sessions for the next 7 days are already scheduled (${res.skippedCount} existing).`,
+      );
+    } catch (err: any) {
+      setError(err.message || 'Failed to apply weekly timetable');
+    } finally {
+      setGeneratingWeek(false);
+    }
+  }
+
+  async function toggleWeeklySlot(doctor: any, slotKey: SlotKey) {
+    const meta = SLOT_META.find((s) => s.key === slotKey)!;
+    const existing = weeklySchedules.find(
+      (sch) =>
+        sch.doctorId === doctor.id &&
+        sch.dayOfWeek === selectedDow &&
+        sch.label === meta.apiLabel,
+    );
+    const busyKey = `wk:${doctor.id}:${selectedDow}:${slotKey}`;
+    setBusySlotKey(busyKey);
+    setError('');
+    setMessage('');
+    try {
+      if (existing) {
+        await apiFetch(`/schedules/${existing.id}`, { method: 'DELETE' });
+        setMessage(
+          `Removed ${doctor.fullName} — ${meta.apiLabel} from ${DOW_LABELS[selectedDow].full}.`,
+        );
+      } else {
+        const branchId = doctor.branches?.[0]?.branch?.id || branches[0]?.id;
+        if (!branchId) {
+          setError('No clinic branch found.');
+          return;
+        }
+        const t = defaultTimes[slotKey];
+        await apiFetch('/schedules', {
+          method: 'POST',
+          body: JSON.stringify({
+            branchId,
+            doctorId: doctor.id,
+            dayOfWeek: selectedDow,
+            label: meta.apiLabel,
+            arrivalTime: t.start,
+            expectedStartTime: t.start,
+            sessionEndTime: t.end,
+            avgConsultationMins: doctor.avgConsultationMins || 5,
+            maxPatients: Number(maxPatients) || 30,
+            onlinePaymentPolicy: sessionPaymentPolicy,
+          }),
+        });
+        setMessage(
+          `Added ${doctor.fullName} — ${meta.apiLabel} to every ${DOW_LABELS[selectedDow].full}.`,
+        );
+      }
+      await loadWeeklySchedules();
+    } catch (err: any) {
+      setError(err.message || 'Failed to update weekly timetable');
+    } finally {
+      setBusySlotKey(null);
+    }
+  }
+
+  async function addWeeklyCustomSlot(doctor: any) {
+    const t = getCustomTime(doctor.id);
+    if (!isEndAfterStart(t.start, t.end)) {
+      setCustomTimeErrors((prev) => ({
+        ...prev,
+        [doctor.id]: 'End time must be after start time.',
+      }));
+      return;
+    }
+    setCustomTimeErrors((prev) => ({ ...prev, [doctor.id]: '' }));
+    const branchId = doctor.branches?.[0]?.branch?.id || branches[0]?.id;
+    if (!branchId) {
+      setError('No clinic branch found.');
+      return;
+    }
+    const busyKey = `wk:${doctor.id}:${selectedDow}:custom`;
+    setBusySlotKey(busyKey);
+    setError('');
+    setMessage('');
+    try {
+      const label = `Custom (${formatShortTime(t.start)}–${formatShortTime(t.end)})`;
+      await apiFetch('/schedules', {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId,
+          doctorId: doctor.id,
+          dayOfWeek: selectedDow,
+          label,
+          arrivalTime: t.start,
+          expectedStartTime: t.start,
+          sessionEndTime: t.end,
+          avgConsultationMins: doctor.avgConsultationMins || 5,
+          maxPatients: Number(maxPatients) || 30,
+          onlinePaymentPolicy: sessionPaymentPolicy,
+        }),
+      });
+      setMessage(`Added ${doctor.fullName} (${label}) to every ${DOW_LABELS[selectedDow].full}.`);
+      await loadWeeklySchedules();
+    } catch (err: any) {
+      setError(err.message || 'Failed to add custom weekly slot');
+    } finally {
+      setBusySlotKey(null);
+    }
+  }
+
+  async function removeWeeklySchedule(scheduleId: string, label: string, doctorName: string) {
+    setBusySlotKey(`wkdel:${scheduleId}`);
+    setError('');
+    try {
+      await apiFetch(`/schedules/${scheduleId}`, { method: 'DELETE' });
+      setMessage(`Removed ${doctorName} (${label}) from ${DOW_LABELS[selectedDow].full}.`);
+      await loadWeeklySchedules();
+    } catch (err: any) {
+      setError(err.message || 'Failed to remove weekly slot');
+    } finally {
+      setBusySlotKey(null);
+    }
+  }
+
   // ---- Today's Doctors handlers ----
 
   function saveDefaultTimes() {
@@ -628,7 +834,7 @@ function ReceptionPortalContent() {
     setError('');
     setMessage('');
     try {
-      const dateStr = todayIsoDate();
+      const dateStr = selectedScheduleDate || todayIsoDate();
       const created = await apiFetch('/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -645,10 +851,10 @@ function ReceptionPortalContent() {
         }),
       });
       setMessage(
-        `Added ${doctor.fullName} — ${label} (${formatShortTime(start)}–${formatShortTime(end)}).`,
+        `Added ${doctor.fullName} — ${label} (${formatShortTime(start)}–${formatShortTime(end)}) for ${dateStr}.`,
       );
       await loadDashboard();
-      if (!selectedSessionId) {
+      if (!selectedSessionId && dateStr === todayIsoDate()) {
         setSelectedSessionId(created.id);
       }
     } catch (err: any) {
@@ -660,7 +866,7 @@ function ReceptionPortalContent() {
 
   async function toggleDoctorSlot(doctor: any, slotKey: SlotKey) {
     const meta = SLOT_META.find((s) => s.key === slotKey)!;
-    const existing = sessions.find(
+    const existing = selectedDateSessions.find(
       (s) => s.doctorId === doctor.id && s.label === meta.apiLabel,
     );
     const busyKey = `${doctor.id}:${slotKey}`;
@@ -1257,7 +1463,7 @@ function ReceptionPortalContent() {
                     : 'text-[#475569] hover:text-[#111827]'
                 }`}
               >
-                <span>Today&apos;s Doctors</span>
+                <span>7-Day Doctors</span>
                 <span
                   className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
                     activeDoctorCount > 0
@@ -1267,6 +1473,17 @@ function ReceptionPortalContent() {
                 >
                   {activeDoctorCount}
                 </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('timetable')}
+                className={`inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 transition sm:px-3 ${
+                  activeView === 'timetable'
+                    ? 'bg-white text-[#111827] shadow-sm'
+                    : 'text-[#475569] hover:text-[#111827]'
+                }`}
+              >
+                <span>Weekly Timetable</span>
               </button>
             </div>
           </div>
@@ -1423,22 +1640,23 @@ function ReceptionPortalContent() {
           {/* Active Doctor Sessions Strip */}
           <section className="shrink-0 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              {sessions.length === 0 ? (
+              {deskSessions.length === 0 ? (
                 <div className="flex flex-1 flex-wrap items-center justify-between gap-2 py-1 text-xs text-[#64748b]">
                   <span>
-                    No active session. Open the <strong>Today&apos;s Doctors</strong> tab to select.
+                    No active session. Open <strong>7-Day Doctors</strong> or{' '}
+                    <strong>Weekly Timetable</strong> to schedule.
                   </span>
                   <button
                     type="button"
                     onClick={() => setActiveView('doctors')}
                     className="rounded-lg bg-[#2f7f73] px-3 py-1.5 font-semibold text-white hover:bg-[#25685e]"
                   >
-                    Select Today&apos;s Doctors
+                    Open 7-Day Doctors
                   </button>
                 </div>
               ) : (
                 <div className="flex flex-1 items-center gap-2 overflow-x-auto pb-0.5">
-                  {sessions.map((s) => {
+                  {deskSessions.map((s) => {
                     const isSelected = s.id === selectedSessionId;
                     const countLabel = isSelected
                       ? `${liveWaitingCount} waiting`
@@ -2467,29 +2685,49 @@ function ReceptionPortalContent() {
             </aside>
           </div>
         </main>
-      ) : (
+      ) : activeView === 'doctors' ? (
         /* ================================================================= */
-        /* VIEW 2: TODAY'S DOCTORS (FULL-SCREEN SETUP PANEL)                 */
+        /* VIEW 2: 7-DAY DOCTORS SCHEDULE (CURRENT WEEK OVERRIDES)           */
         /* ================================================================= */
-        <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+        <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-24 lg:pb-4">
           {/* Header Toolbar */}
           <section className="rounded-xl border border-[#e2e8f0] bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-[#111827]">Who is in today?</h2>
+                <h2 className="text-base font-bold text-[#111827]">
+                  Who is in? ({next7Days.find((d) => d.iso === selectedScheduleDate)?.label || selectedScheduleDate})
+                </h2>
                 <p className="text-xs text-[#64748b]">
-                  Tap each doctor&apos;s session times. {activeDoctorCount} of {doctors.length}{' '}
-                  doctors, {sessions.length} sessions selected.
+                  Pick any of the next 7 days to add, change, or cancel doctors for online booking.{' '}
+                  {selectedDateSessions.length} session(s) on this day.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <div className="relative w-full sm:w-48">
+                <button
+                  type="button"
+                  disabled={generatingWeek}
+                  onClick={handleGenerateNext7Days}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-3 py-1.5 font-semibold text-[#1d5c53] hover:bg-[#dff4ee] disabled:opacity-50"
+                >
+                  <CalendarCheck className="h-3.5 w-3.5" />
+                  {generatingWeek ? 'Applying...' : 'Load Weekly Timetable (7d)'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveView('timetable')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#cbd5e1] bg-white px-3 py-1.5 font-semibold text-[#334155] hover:bg-[#f8fafc]"
+                >
+                  Edit Weekly Timetable
+                </button>
+
+                <div className="relative w-full sm:w-44">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94a3b8]" />
                   <input
                     value={doctorSearch}
                     onChange={(e) => setDoctorSearch(e.target.value)}
-                    placeholder="Search name or specialty"
+                    placeholder="Search doctor..."
                     className="w-full rounded-lg border border-[#cbd5e1] py-1.5 pl-8 pr-2.5 text-xs focus:border-[#2f7f73] focus:outline-none"
                   />
                 </div>
@@ -2541,6 +2779,49 @@ function ReceptionPortalContent() {
                   Done, open desk
                 </button>
               </div>
+            </div>
+
+            {/* 7-Day Date Strip */}
+            <div className="mt-3 flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {next7Days.map((day) => {
+                const count = sessions.filter((s) => getSessionIsoDate(s) === day.iso).length;
+                const active = selectedScheduleDate === day.iso;
+                return (
+                  <button
+                    key={day.iso}
+                    type="button"
+                    onClick={() => setSelectedScheduleDate(day.iso)}
+                    className={`flex min-w-[94px] shrink-0 flex-col items-center rounded-xl border px-3 py-2 text-center transition ${
+                      active
+                        ? 'border-[#2f7f73] bg-[#2f7f73] text-white shadow-sm'
+                        : 'border-[#e2e8f0] bg-[#f8fafc] text-[#334155] hover:border-[#cbd5e1] hover:bg-white'
+                    }`}
+                  >
+                    <span
+                      className={`text-[10px] font-semibold uppercase ${
+                        active ? 'text-teal-100' : 'text-[#64748b]'
+                      }`}
+                    >
+                      {day.isToday ? 'Today' : day.weekday}
+                    </span>
+                    <span className="text-base font-extrabold leading-tight">
+                      {day.dayNum}{' '}
+                      <span className="text-[11px] font-semibold opacity-80">{day.monthShort}</span>
+                    </span>
+                    <span
+                      className={`mt-1 rounded-full px-2 py-0.2 text-[10px] font-bold ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : count > 0
+                            ? 'bg-[#e9f7f3] text-[#1d5c53]'
+                            : 'bg-slate-200/70 text-slate-500'
+                      }`}
+                    >
+                      {count} {count === 1 ? 'session' : 'sessions'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Expandable Default Times Editor */}
@@ -2601,10 +2882,10 @@ function ReceptionPortalContent() {
             )}
           </section>
 
-          {/* Doctor Card Grid */}
+          {/* Doctor Card Grid (for Selected Date) */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {filteredDoctors.map((doc) => {
-              const docSessions = sessions.filter((s) => s.doctorId === doc.id);
+              const docSessions = selectedDateSessions.filter((s) => s.doctorId === doc.id);
               const isInToday = docSessions.some((s) => s.status !== 'CLOSED');
               const specialtyText =
                 doc.specialties?.map((sp: any) => sp.specialty?.name).join(', ') || 'General';
@@ -2753,6 +3034,205 @@ function ReceptionPortalContent() {
                   : 'No doctors match your search.'}
               </div>
             )}
+          </div>
+        </main>
+      ) : (
+        /* ================================================================= */
+        /* VIEW 3: WEEKLY TIMETABLE (DEFAULT RECURRING WEEKLY SCHEDULE)      */
+        /* ================================================================= */
+        <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-24 lg:pb-4">
+          <section className="rounded-xl border border-[#e2e8f0] bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#111827]">
+                  Default Weekly Timetable ({DOW_LABELS[selectedDow].full})
+                </h2>
+                <p className="text-xs text-[#64748b]">
+                  Set each doctor&apos;s regular weekly days once, then click{' '}
+                  <strong>Apply to Next 7 Days</strong> to populate online booking automatically.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  disabled={generatingWeek}
+                  onClick={handleGenerateNext7Days}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2f7f73] px-3.5 py-1.5 font-bold text-white hover:bg-[#25685e] disabled:opacity-50"
+                >
+                  <CalendarCheck className="h-3.5 w-3.5" />
+                  {generatingWeek ? 'Applying...' : 'Apply to Next 7 Days'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('doctors')}
+                  className="rounded-lg border border-[#cbd5e1] bg-white px-3 py-1.5 font-semibold text-[#334155] hover:bg-[#f8fafc]"
+                >
+                  Back to 7-Day Doctors
+                </button>
+              </div>
+            </div>
+
+            {/* Day-of-Week Strip (Sun..Sat) */}
+            <div className="mt-3 flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {DOW_LABELS.map((d) => {
+                const count = weeklySchedules.filter((s) => s.dayOfWeek === d.dow && s.isActive).length;
+                const active = selectedDow === d.dow;
+                return (
+                  <button
+                    key={d.dow}
+                    type="button"
+                    onClick={() => setSelectedDow(d.dow)}
+                    className={`flex min-w-[90px] shrink-0 flex-col items-center rounded-xl border px-3 py-2 text-center transition ${
+                      active
+                        ? 'border-[#111827] bg-[#111827] text-white shadow-sm'
+                        : 'border-[#e2e8f0] bg-[#f8fafc] text-[#334155] hover:border-[#cbd5e1] hover:bg-white'
+                    }`}
+                  >
+                    <span className="text-sm font-bold">{d.short}</span>
+                    <span
+                      className={`mt-1 rounded-full px-2 py-0.2 text-[10px] font-bold ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : count > 0
+                            ? 'bg-[#e9f7f3] text-[#1d5c53]'
+                            : 'bg-slate-200/70 text-slate-500'
+                      }`}
+                    >
+                      {count} {count === 1 ? 'slot' : 'slots'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Doctor Cards for Selected Day of Week */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {filteredDoctors.map((doc) => {
+              const dayRules = weeklySchedules.filter(
+                (sch) => sch.doctorId === doc.id && sch.dayOfWeek === selectedDow && sch.isActive,
+              );
+              const customRules = dayRules.filter(
+                (sch) => !SLOT_META.some((m) => m.apiLabel === sch.label),
+              );
+              const customTime = getCustomTime(doc.id);
+              const specialtyText =
+                doc.specialties?.map((sp: any) => sp.specialty?.name).join(', ') || 'General';
+
+              return (
+                <div
+                  key={doc.id}
+                  className={`flex flex-col justify-between rounded-xl border bg-white p-3.5 transition ${
+                    dayRules.length > 0
+                      ? 'border-[#2f7f73] bg-[#f7fcfb] ring-1 ring-[#2f7f73]/25'
+                      : 'border-[#e2e8f0]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-[#111827]">
+                          {doc.fullName}
+                        </div>
+                        <div className="truncate text-[11px] text-[#64748b]">
+                          {specialtyText} · {dayRules.length} slot(s) every{' '}
+                          {DOW_LABELS[selectedDow].short}
+                        </div>
+                      </div>
+                      {dayRules.length > 0 && (
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#2f7f73] text-white">
+                          <Check className="h-3 w-3" />
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Morning / Noon / Evening Weekly Toggle Buttons */}
+                    <div className="mt-3 grid grid-cols-3 gap-1.5">
+                      {SLOT_META.map((slot) => {
+                        const existing = dayRules.find((sch) => sch.label === slot.apiLabel);
+                        const busyKey = `wk:${doc.id}:${selectedDow}:${slot.key}`;
+                        const t = defaultTimes[slot.key];
+                        return (
+                          <button
+                            key={slot.key}
+                            type="button"
+                            disabled={busySlotKey === busyKey}
+                            onClick={() => toggleWeeklySlot(doc, slot.key)}
+                            className={`flex flex-col items-center rounded-lg border px-1.5 py-2 text-center transition disabled:opacity-50 ${
+                              existing
+                                ? 'border-[#2f7f73] bg-[#2f7f73] text-white shadow-sm'
+                                : 'border-[#e2e8f0] bg-[#f8fafc] text-[#334155] hover:border-[#9fd3c9] hover:bg-[#eefaf7]'
+                            }`}
+                          >
+                            <span className="text-[11px] font-bold">{slot.shortLabel}</span>
+                            <span
+                              className={`mt-0.5 text-[9.5px] ${
+                                existing ? 'text-teal-100' : 'text-[#64748b]'
+                              }`}
+                            >
+                              {existing
+                                ? `${formatShortTime(existing.expectedStartTime)}–${formatShortTime(existing.sessionEndTime)}`
+                                : `${formatShortTime(t.start)}–${formatShortTime(t.end)}`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Custom Weekly Slots List */}
+                    {customRules.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {customRules.map((sch) => (
+                          <span
+                            key={sch.id}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#9fd3c9] bg-[#eefaf7] px-2 py-0.5 text-[10px] font-semibold text-[#1d5c53]"
+                          >
+                            {formatShortTime(sch.expectedStartTime)}–
+                            {formatShortTime(sch.sessionEndTime)}
+                            <button
+                              type="button"
+                              onClick={() => removeWeeklySchedule(sch.id, sch.label, doc.fullName)}
+                              className="text-rose-700 hover:text-rose-900"
+                              title="Remove weekly slot"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Add Custom Weekly Time */}
+                  <div className="mt-3 border-t border-[#f1f5f9] pt-2.5">
+                    <div className="flex items-center gap-1 text-[11px]">
+                      <span className="shrink-0 font-semibold text-[#64748b]">Custom</span>
+                      <input
+                        type="time"
+                        value={customTime.start}
+                        onChange={(e) => setCustomTime(doc.id, 'start', e.target.value)}
+                        className="min-w-0 flex-1 rounded border border-[#cbd5e1] bg-white px-1 py-0.5 text-[11px]"
+                      />
+                      <span className="text-[#94a3b8]">to</span>
+                      <input
+                        type="time"
+                        value={customTime.end}
+                        onChange={(e) => setCustomTime(doc.id, 'end', e.target.value)}
+                        className="min-w-0 flex-1 rounded border border-[#cbd5e1] bg-white px-1 py-0.5 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        disabled={busySlotKey === `wk:${doc.id}:${selectedDow}:custom`}
+                        onClick={() => addWeeklyCustomSlot(doc)}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-[#111827] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#1f2937] disabled:opacity-50"
+                      >
+                        <Plus className="h-3 w-3" /> Add
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </main>
       )}

@@ -121,6 +121,7 @@ export default function PatientBookingPortal() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [branchFilter, setBranchFilter] = useState('ALL');
+  const [dateFilter, setDateFilter] = useState('ALL');
   const [selectedSession, setSelectedSession] = useState<PublicSession | null>(null);
   const [patientName, setPatientName] = useState('');
   const [patientMobile, setPatientMobile] = useState('');
@@ -192,6 +193,34 @@ export default function PatientBookingPortal() {
     return Array.from(map.values());
   }, [sessions]);
 
+  const availableDates = useMemo(() => {
+    const nowMs = Date.now();
+    const map = new Map<string, { iso: string; label: string; count: number }>();
+    const todayIso = new Date().toISOString().slice(0, 10);
+    for (const s of sessions) {
+      if (s.sessionEndTime) {
+        const cutoffMs = new Date(s.sessionEndTime).getTime() + 20 * 60 * 1000;
+        if (!Number.isNaN(cutoffMs) && nowMs > cutoffMs) continue;
+      }
+      const iso =
+        typeof s.sessionDate === 'string'
+          ? s.sessionDate.slice(0, 10)
+          : new Date(s.sessionDate).toISOString().slice(0, 10);
+      const existing = map.get(iso);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        const d = new Date(`${iso}T12:00:00`);
+        const label =
+          iso === todayIso
+            ? `Today (${d.getDate()})`
+            : d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
+        map.set(iso, { iso, label, count: 1 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.iso.localeCompare(b.iso));
+  }, [sessions]);
+
   const filteredSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const nowMs = Date.now();
@@ -201,6 +230,13 @@ export default function PatientBookingPortal() {
         if (!Number.isNaN(cutoffMs) && nowMs > cutoffMs) return false;
       }
       if (branchFilter !== 'ALL' && s.branch.id !== branchFilter) return false;
+      if (dateFilter !== 'ALL') {
+        const iso =
+          typeof s.sessionDate === 'string'
+            ? s.sessionDate.slice(0, 10)
+            : new Date(s.sessionDate).toISOString().slice(0, 10);
+        if (iso !== dateFilter) return false;
+      }
       if (!q) return true;
       const specialties = s.doctor.specialties.map((sp) => sp.specialty.name).join(' ').toLowerCase();
       return (
@@ -209,7 +245,7 @@ export default function PatientBookingPortal() {
         s.label.toLowerCase().includes(q)
       );
     });
-  }, [sessions, searchQuery, branchFilter]);
+  }, [sessions, searchQuery, branchFilter, dateFilter]);
 
   async function handleSendOtp() {
     if (!selectedSession) return;
@@ -818,6 +854,36 @@ export default function PatientBookingPortal() {
                     )}
                   </div>
                 </div>
+
+                {availableDates.length > 1 && (
+                  <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => setDateFilter('ALL')}
+                      className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                        dateFilter === 'ALL'
+                          ? 'bg-teal-600 text-white shadow-sm'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      All Days
+                    </button>
+                    {availableDates.map((d) => (
+                      <button
+                        key={d.iso}
+                        type="button"
+                        onClick={() => setDateFilter(d.iso)}
+                        className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                          dateFilter === d.iso
+                            ? 'bg-teal-600 text-white shadow-sm'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {d.label} ({d.count})
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {loading ? (
                   <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
