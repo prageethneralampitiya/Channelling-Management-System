@@ -705,7 +705,9 @@ function ReceptionPortalContent() {
         body: JSON.stringify({ qrToken: trimmed }),
       });
       setMessage(
-        `QR Checked In: Queue #${res.queueEntry.queueNumber} (${res.queueEntry.patient?.fullName ?? 'Patient'}) is now WAITING with priority.`,
+        res.lateArrivalDeferredBehind
+          ? `QR Checked In: Queue #${res.queueEntry.queueNumber} (${res.queueEntry.patient?.fullName ?? 'Patient'}) entered clinic queue after #${res.lateArrivalDeferredBehind} (who was already next).`
+          : `QR Checked In: Queue #${res.queueEntry.queueNumber} (${res.queueEntry.patient?.fullName ?? 'Patient'}) is now WAITING in the clinic queue.`,
       );
       setQrInput('');
       setActiveView('desk');
@@ -960,7 +962,11 @@ function ReceptionPortalContent() {
     }
   }
 
-  async function handleCollectPayment(appointmentId: string, queueNumber: number) {
+  async function handleCollectPayment(
+    appointmentId: string,
+    queueNumber: number,
+    shouldCheckIn = false,
+  ) {
     setCollectingId(appointmentId);
     setError('');
     try {
@@ -969,10 +975,15 @@ function ReceptionPortalContent() {
         body: JSON.stringify({
           appointmentId,
           method: collectMethod,
+          checkIn: shouldCheckIn,
         }),
       });
       setLastAppointmentId(appointmentId);
-      setMessage(`Payment collected (${collectMethod}) for Queue #${queueNumber}.`);
+      setMessage(
+        shouldCheckIn
+          ? `Payment collected (${collectMethod}) & attendance marked for Queue #${queueNumber} — added to active clinic queue.`
+          : `Payment collected (${collectMethod}) for Queue #${queueNumber}.`,
+      );
       await loadQueue(selectedSessionId);
     } catch (err: any) {
       setError(err.message || 'Failed to record payment');
@@ -981,7 +992,36 @@ function ReceptionPortalContent() {
     }
   }
 
-  const queueEntries = queueData?.entries ?? [];
+  const waitingOrderMap = useMemo(() => {
+    const map = new Map<string, number>();
+    const order: string[] = queueData?.waitingOrder ?? [];
+    order.forEach((id, idx) => map.set(id, idx + 1));
+    return map;
+  }, [queueData?.waitingOrder]);
+
+  const queueEntries = useMemo(() => {
+    const raw: any[] = queueData?.entries ?? [];
+    const groupRank = (status: string) => {
+      if (status === 'IN_CONSULTATION') return 0;
+      if (status === 'CALLED') return 1;
+      if (status === 'WAITING') return 2;
+      if (status === 'BOOKED') return 3;
+      if (status === 'SKIPPED') return 4;
+      if (status === 'COMPLETED') return 5;
+      return 6;
+    };
+    return [...raw].sort((a, b) => {
+      const ra = groupRank(a.status);
+      const rb = groupRank(b.status);
+      if (ra !== rb) return ra - rb;
+      if (a.status === 'WAITING' && b.status === 'WAITING') {
+        const oa = waitingOrderMap.get(a.id) ?? 9999;
+        const ob = waitingOrderMap.get(b.id) ?? 9999;
+        if (oa !== ob) return oa - ob;
+      }
+      return a.queueNumber - b.queueNumber;
+    });
+  }, [queueData?.entries, waitingOrderMap]);
 
   return (
     <div className="flex min-h-screen flex-col bg-[#f6f7f9] text-[#111827] lg:h-screen lg:overflow-hidden">
@@ -1718,7 +1758,7 @@ function ReceptionPortalContent() {
                                         : 'bg-slate-100 text-slate-700'
                               }`}
                             >
-                              {entry.status === 'BOOKED' ? 'Not Arrived' : entry.status}
+                              {entry.status === 'BOOKED' ? 'Booked (Not in Queue)' : entry.status}
                             </span>
                             {isPaid ? (
                               <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
@@ -1741,7 +1781,7 @@ function ReceptionPortalContent() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {entry.status === 'BOOKED' && (
+                          {entry.status === 'BOOKED' && isPaid && (
                             <button
                               type="button"
                               onClick={() => manualCheckIn(entry.id)}
@@ -1755,12 +1795,20 @@ function ReceptionPortalContent() {
                               type="button"
                               disabled={collectingId === entry.appointment.id}
                               onClick={() =>
-                                handleCollectPayment(entry.appointment.id, entry.queueNumber)
+                                handleCollectPayment(
+                                  entry.appointment.id,
+                                  entry.queueNumber,
+                                  entry.status === 'BOOKED' || entry.status === 'SKIPPED',
+                                )
                               }
                               className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#2f7f73] px-2.5 text-xs font-semibold text-white disabled:opacity-50"
                             >
                               <Banknote className="h-3.5 w-3.5" />
-                              {isPartial ? 'Collect Bal' : 'Collect'}
+                              {entry.status === 'BOOKED' || entry.status === 'SKIPPED'
+                                ? 'Pay & Arrived'
+                                : isPartial
+                                  ? 'Collect Bal'
+                                  : 'Collect'}
                             </button>
                           )}
                           <button
@@ -1871,9 +1919,9 @@ function ReceptionPortalContent() {
                           <tr key={entry.id} className="hover:bg-[#f8fafc]">
                             <td className="whitespace-nowrap px-3 py-2.5 font-bold text-[#111827]">
                               <div className="text-sm">#{entry.queueNumber}</div>
-                              {entry.manualOrder !== null && entry.status === 'WAITING' && (
-                                <span className="mt-0.5 inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
-                                  Priority #{entry.manualOrder}
+                              {entry.status === 'WAITING' && waitingOrderMap.has(entry.id) && (
+                                <span className="mt-0.5 inline-block rounded bg-[#e9f7f3] px-1.5 py-0.5 text-[10px] font-semibold text-[#1d5c53]">
+                                  Call #{waitingOrderMap.get(entry.id)}
                                 </span>
                               )}
                             </td>
@@ -1904,7 +1952,7 @@ function ReceptionPortalContent() {
                                           : 'bg-slate-100 text-slate-700'
                                 }`}
                               >
-                                {entry.status === 'BOOKED' ? 'BOOKED (Not Arrived)' : entry.status}
+                                {entry.status === 'BOOKED' ? 'BOOKED (Not in Queue)' : entry.status}
                               </span>
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5">
@@ -1935,13 +1983,15 @@ function ReceptionPortalContent() {
                               <div className="flex flex-wrap items-center gap-1">
                                 {entry.status === 'BOOKED' && (
                                   <>
-                                    <button
-                                      type="button"
-                                      onClick={() => manualCheckIn(entry.id)}
-                                      className="inline-flex items-center gap-1 rounded-md bg-[#e9f7f3] px-2 py-1 text-[11px] font-semibold text-[#1d5c53] hover:bg-[#d6f0e8]"
-                                    >
-                                      <CheckCircle2 className="h-3 w-3" /> Arrived
-                                    </button>
+                                    {isPaid && (
+                                      <button
+                                        type="button"
+                                        onClick={() => manualCheckIn(entry.id)}
+                                        className="inline-flex items-center gap-1 rounded-md bg-[#e9f7f3] px-2 py-1 text-[11px] font-semibold text-[#1d5c53] hover:bg-[#d6f0e8]"
+                                      >
+                                        <CheckCircle2 className="h-3 w-3" /> Arrived
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -2037,12 +2087,20 @@ function ReceptionPortalContent() {
                                     type="button"
                                     disabled={collectingId === entry.appointment.id}
                                     onClick={() =>
-                                      handleCollectPayment(entry.appointment.id, entry.queueNumber)
+                                      handleCollectPayment(
+                                        entry.appointment.id,
+                                        entry.queueNumber,
+                                        entry.status === 'BOOKED' || entry.status === 'SKIPPED',
+                                      )
                                     }
                                     className="inline-flex items-center gap-1 rounded-md bg-[#2f7f73] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#25685e] disabled:opacity-50"
                                   >
                                     <Banknote className="h-3 w-3" />
-                                    {isPartial ? 'Collect Bal' : 'Collect'}
+                                    {entry.status === 'BOOKED' || entry.status === 'SKIPPED'
+                                      ? 'Pay & Arrived'
+                                      : isPartial
+                                        ? 'Collect Bal'
+                                        : 'Collect'}
                                   </button>
                                 )}
                                 <button

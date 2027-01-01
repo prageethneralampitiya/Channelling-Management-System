@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { CheckInMethod, QueueStatus, SessionStatus } from '@prisma/client';
+import { CheckInMethod, PaymentStatus, Prisma, QueueStatus, SessionStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { QueueGateway } from './queue.gateway';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
@@ -76,10 +76,134 @@ export class QueueService {
   }
 
   /**
+   * Ensures an appointment is fully paid before the patient can enter the active clinic queue (WAITING).
+   * Unpaid bookings remain in BOOKED (waiting list) and do not enter the clinic queue.
+   */
+  private async assertAppointmentPaid(
+    tx: Prisma.TransactionClient,
+    appointmentId: string,
+  ): Promise<void> {
+    const appt = await tx.appointment.findUnique({
+      where: { id: appointmentId },
+      select: {
+        totalPayable: true,
+        payments: {
+          where: { status: { in: [PaymentStatus.PAID, PaymentStatus.PARTIALLY_PAID] } },
+          select: { amount: true },
+        },
+      },
+    });
+    if (!appt) throw new NotFoundException('Appointment not found');
+
+    const totalPayable = Number(appt.totalPayable);
+    const totalPaid = appt.payments.reduce((sum, p) => sum + Number(p.amount), 0);
+    if (totalPayable > 0 && totalPaid < totalPayable - 0.01) {
+      throw new BadRequestException(
+        'Payment required before marking attendance. Please collect payment first — unpaid patients remain in the Booked list, not the active clinic queue.',
+      );
+    }
+  }
+
+  /**
+   * Late-Arrival 1-Patient Grace Ordering:
+   * - If a patient's queue number was already passed (a higher queueNumber has already been
+   *   CALLED / IN_CONSULTATION / COMPLETED / SKIPPED) AND at least 1 patient is already WAITING,
+   *   we protect the current next-up WAITING patient (index 0) and insert the latecomer immediately
+   *   after them (ahead of later queue numbers).
+   *   Example: #1 done, #3 in consultation, [#4, #5] waiting, #2 arrives -> order becomes [#4, #2, #5].
+   * - If the patient is NOT late, we preserve queueNumber order cleanly even if manualOrder is active.
+   */
+  private async insertIntoWaitingQueueWithGrace(
+    tx: Prisma.TransactionClient,
+    sessionId: string,
+    arrivingEntry: { id: string; queueNumber: number },
+  ): Promise<{ lateArrivalDeferredBehind?: number }> {
+    const [progressedAgg, existingWaiting] = await Promise.all([
+      tx.queueEntry.aggregate({
+        where: {
+          sessionId,
+          id: { not: arrivingEntry.id },
+          status: {
+            in: [
+              QueueStatus.CALLED,
+              QueueStatus.IN_CONSULTATION,
+              QueueStatus.COMPLETED,
+              QueueStatus.SKIPPED,
+            ],
+          },
+        },
+        _max: { queueNumber: true },
+      }),
+      tx.queueEntry.findMany({
+        where: {
+          sessionId,
+          id: { not: arrivingEntry.id },
+          status: QueueStatus.WAITING,
+        },
+        select: { id: true, queueNumber: true, manualOrder: true },
+      }),
+    ]);
+
+    existingWaiting.sort(compareWaitingPriority);
+    const maxProgressed = progressedAgg._max.queueNumber ?? 0;
+    const isLateArrival = maxProgressed > arrivingEntry.queueNumber;
+    const hasManualOrders = existingWaiting.some((e) => e.manualOrder !== null);
+
+    if (isLateArrival && existingWaiting.length >= 1) {
+      // Protect current next-up patient (existingWaiting[0]), insert latecomer right after them
+      // ahead of any subsequent waiting patients with higher queueNumber.
+      const protectedNext = existingWaiting[0];
+      const rest = existingWaiting.slice(1);
+      let insertIdx = rest.findIndex((e) => e.queueNumber > arrivingEntry.queueNumber);
+      if (insertIdx === -1) insertIdx = rest.length;
+
+      const newOrder = [
+        protectedNext,
+        ...rest.slice(0, insertIdx),
+        { id: arrivingEntry.id, queueNumber: arrivingEntry.queueNumber, manualOrder: null },
+        ...rest.slice(insertIdx),
+      ];
+
+      await Promise.all(
+        newOrder.map((item, idx) =>
+          tx.queueEntry.update({
+            where: { id: item.id },
+            data: { manualOrder: idx + 1 },
+          }),
+        ),
+      );
+
+      return { lateArrivalDeferredBehind: protectedNext.queueNumber };
+    }
+
+    if (hasManualOrders && existingWaiting.length >= 1) {
+      // Keep manualOrder consistent when an on-time patient arrives while manualOrder is active
+      let insertIdx = existingWaiting.findIndex((e) => e.queueNumber > arrivingEntry.queueNumber);
+      if (insertIdx === -1) insertIdx = existingWaiting.length;
+
+      const newOrder = [
+        ...existingWaiting.slice(0, insertIdx),
+        { id: arrivingEntry.id, queueNumber: arrivingEntry.queueNumber, manualOrder: null },
+        ...existingWaiting.slice(insertIdx),
+      ];
+
+      await Promise.all(
+        newOrder.map((item, idx) =>
+          tx.queueEntry.update({
+            where: { id: item.id },
+            data: { manualOrder: idx + 1 },
+          }),
+        ),
+      );
+    }
+
+    return {};
+  }
+
+  /**
    * Scan patient's booking QR code at reception when they arrive.
-   * Marks BOOKED -> WAITING so they enter the active calling order.
-   * Because active WAITING patients are sorted by queueNumber ASC,
-   * a late-arriving #4 automatically gets priority ahead of #11, #12, etc.
+   * Requires payment before marking attendance (BOOKED -> WAITING).
+   * Applies late-arrival 1-patient grace ordering when a patient arrives after their turn was passed.
    */
   async checkInByQr(tenantId: string, qrToken: string, user: AuthUser) {
     const appointment = await this.prisma.appointment.findFirst({
@@ -106,7 +230,9 @@ export class QueueService {
       );
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const { updated, lateArrivalDeferredBehind } = await this.prisma.$transaction(async (tx) => {
+      await this.assertAppointmentPaid(tx, appointment.id);
+
       const entry = await tx.queueEntry.update({
         where: { id: appointment.queueEntry!.id },
         data: {
@@ -117,6 +243,11 @@ export class QueueService {
         include: {
           patient: { select: { id: true, fullName: true, patientCode: true } },
         },
+      });
+
+      const grace = await this.insertIntoWaitingQueueWithGrace(tx, appointment.sessionId, {
+        id: entry.id,
+        queueNumber: entry.queueNumber,
       });
 
       await tx.appointment.update({
@@ -132,15 +263,21 @@ export class QueueService {
           entityType: 'QueueEntry',
           entityId: entry.id,
           ipAddress: getRequestIp(),
-          afterData: { queueNumber: entry.queueNumber, status: QueueStatus.WAITING },
+          afterData: {
+            queueNumber: entry.queueNumber,
+            status: QueueStatus.WAITING,
+            ...(grace.lateArrivalDeferredBehind
+              ? { deferredBehindQueueNumber: grace.lateArrivalDeferredBehind }
+              : {}),
+          },
         },
       });
 
-      return entry;
+      return { updated: entry, lateArrivalDeferredBehind: grace.lateArrivalDeferredBehind };
     });
 
     await this.recalculateAndBroadcast(tenantId, appointment.branchId, appointment.sessionId);
-    return { alreadyCheckedIn: false, queueEntry: updated };
+    return { alreadyCheckedIn: false, queueEntry: updated, lateArrivalDeferredBehind };
   }
 
   /**
@@ -227,11 +364,12 @@ export class QueueService {
     const updated = await this.prisma.$transaction(async (tx) => {
       const data: any = { status: targetStatus };
 
-      if (targetStatus === QueueStatus.WAITING && !entry.arrivedAt) {
-        data.arrivedAt = now;
-        data.checkedInVia = CheckInMethod.MANUAL;
-      }
       if (targetStatus === QueueStatus.WAITING) {
+        await this.assertAppointmentPaid(tx, entry.appointmentId);
+        if (!entry.arrivedAt) {
+          data.arrivedAt = now;
+          data.checkedInVia = CheckInMethod.MANUAL;
+        }
         await tx.appointment.update({
           where: { id: entry.appointmentId },
           data: { status: 'CHECKED_IN' },
@@ -320,6 +458,13 @@ export class QueueService {
         where: { id: queueEntryId },
         data,
       });
+
+      if (targetStatus === QueueStatus.WAITING && entry.status !== QueueStatus.WAITING) {
+        await this.insertIntoWaitingQueueWithGrace(tx, entry.sessionId, {
+          id: result.id,
+          queueNumber: result.queueNumber,
+        });
+      }
 
       await tx.auditLog.create({
         data: {

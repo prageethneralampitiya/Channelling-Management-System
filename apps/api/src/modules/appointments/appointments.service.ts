@@ -153,6 +153,10 @@ export class AppointmentsService {
 
         const isArrivedNow =
           input.bookingSource === BookingSource.WALK_IN || Boolean(input.checkInImmediately);
+        const isPaidNow = Boolean(input.markPaid && input.paymentMethod) || totalPayable === 0;
+        // Only paid + arrived patients enter the active clinic queue (WAITING).
+        // Unpaid bookings stay in BOOKED (waiting list) until paid & checked in.
+        const canEnterClinicQueueNow = isArrivedNow && isPaidNow;
 
         const requiresOnlinePayment =
           input.bookingSource === BookingSource.ONLINE &&
@@ -184,7 +188,7 @@ export class AppointmentsService {
             bookingSource: input.bookingSource,
             status: requiresOnlinePayment
               ? AppointmentStatus.PENDING_PAYMENT
-              : isArrivedNow
+              : canEnterClinicQueueNow
                 ? AppointmentStatus.CHECKED_IN
                 : AppointmentStatus.CONFIRMED,
             doctorFee,
@@ -207,14 +211,13 @@ export class AppointmentsService {
             appointmentId: appointment.id,
             patientId,
             queueNumber: allocatedQueueNumber,
-            status: isArrivedNow ? QueueStatus.WAITING : QueueStatus.BOOKED,
-            arrivedAt: isArrivedNow ? new Date() : null,
-            checkedInVia:
-              input.bookingSource === BookingSource.WALK_IN
+            status: canEnterClinicQueueNow ? QueueStatus.WAITING : QueueStatus.BOOKED,
+            arrivedAt: canEnterClinicQueueNow ? new Date() : null,
+            checkedInVia: canEnterClinicQueueNow
+              ? input.bookingSource === BookingSource.WALK_IN
                 ? CheckInMethod.WALK_IN
-                : isArrivedNow
-                  ? CheckInMethod.MANUAL
-                  : null,
+                : CheckInMethod.MANUAL
+              : null,
           },
         });
 

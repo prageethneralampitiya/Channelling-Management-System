@@ -17,6 +17,7 @@ import {
   AppointmentStatus,
   PaymentMethod,
   PaymentStatus,
+  QueueStatus,
   RoleCode,
 } from '@prisma/client';
 import { allocatePaymentSplit } from './online-payments.controller';
@@ -46,6 +47,10 @@ class RecordPaymentDto {
   @IsNumber()
   @Min(1)
   amount?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  checkIn?: boolean;
 }
 
 class RefundPaymentDto {
@@ -719,6 +724,7 @@ export class PaymentsController {
     const appointment = await this.prisma.appointment.findFirst({
       where: { id: dto.appointmentId, tenantId },
       include: {
+        queueEntry: { select: { id: true, status: true } },
         payments: {
           where: { status: { in: [PaymentStatus.PAID, PaymentStatus.PARTIALLY_PAID] } },
           include: { allocations: true },
@@ -783,11 +789,28 @@ export class PaymentsController {
       return created;
     });
 
-    await this.queueService.recalculateAndBroadcast(
-      tenantId,
-      appointment.branchId,
-      appointment.sessionId,
-    );
+    // If reception requested Pay & Check-In on arrival and payment completed the balance,
+    // mark attendance & apply late-arrival grace ordering automatically.
+    if (
+      dto.checkIn &&
+      !isPartial &&
+      appointment.queueEntry &&
+      (appointment.queueEntry.status === QueueStatus.BOOKED ||
+        appointment.queueEntry.status === QueueStatus.SKIPPED)
+    ) {
+      await this.queueService.transitionStatus(
+        tenantId,
+        appointment.queueEntry.id,
+        QueueStatus.WAITING,
+        user,
+      );
+    } else {
+      await this.queueService.recalculateAndBroadcast(
+        tenantId,
+        appointment.branchId,
+        appointment.sessionId,
+      );
+    }
 
     return payment;
   }
