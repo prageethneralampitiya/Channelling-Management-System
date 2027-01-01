@@ -130,11 +130,14 @@ export class SessionsController {
   @Get('public')
   findPublicSessions(@Query('tenantSlug') tenantSlug = 'lanka-care-medical') {
     const today = toUtcDateOnly();
+    // Hide sessions 20 minutes after their scheduled sessionEndTime (e.g. 5pm-7pm hides at 7:20pm)
+    const endCutoff = new Date(Date.now() - 20 * 60 * 1000);
 
     return this.prisma.doctorSession.findMany({
       where: {
         tenant: { slug: tenantSlug, isActive: true },
         sessionDate: { gte: today },
+        sessionEndTime: { gte: endCutoff },
         status: { in: [SessionStatus.OPEN, SessionStatus.IN_PROGRESS, SessionStatus.SCHEDULED] },
       },
       include: {

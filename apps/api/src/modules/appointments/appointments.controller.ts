@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { BookingSource, PaymentMethod, PaymentStatus, RoleCode } from '@prisma/client';
 import { AppointmentsService } from './appointments.service';
@@ -103,7 +103,14 @@ export class AppointmentsController {
   @UseGuards(RateLimitGuard)
   @RateLimit(10, 60)
   @Post('public/otp/send')
-  sendPublicBookingOtp(@Body() dto: SendOnlineOtpDto) {
+  async sendPublicBookingOtp(@Body() dto: SendOnlineOtpDto) {
+    const session = await this.prisma.doctorSession.findUnique({
+      where: { id: dto.sessionId },
+      select: { sessionEndTime: true },
+    });
+    if (session && Date.now() > new Date(session.sessionEndTime).getTime() + 20 * 60 * 1000) {
+      throw new BadRequestException('Online booking for this session has closed.');
+    }
     return this.smsService.sendOnlineBookingOtp(dto.sessionId, dto.patientMobile);
   }
 
@@ -114,8 +121,11 @@ export class AppointmentsController {
     // Enforce mobile OTP verification if clinic has Online OTP enabled (default ON)
     const session = await this.prisma.doctorSession.findUnique({
       where: { id: dto.sessionId },
-      select: { tenantId: true },
+      select: { tenantId: true, sessionEndTime: true },
     });
+    if (session && Date.now() > new Date(session.sessionEndTime).getTime() + 20 * 60 * 1000) {
+      throw new BadRequestException('Online booking for this session has closed.');
+    }
     if (session) {
       const smsConfig = await this.smsService.getGatewayConfig(session.tenantId);
       if (smsConfig.requireOnlineOtp) {

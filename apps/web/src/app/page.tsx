@@ -19,6 +19,7 @@ interface PublicSession {
   label: string;
   sessionDate: string;
   expectedStartTime: string;
+  sessionEndTime?: string;
   maxPatients: number;
   bookedCount: number;
   delayMinutes?: number;
@@ -193,7 +194,12 @@ export default function PatientBookingPortal() {
 
   const filteredSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const nowMs = Date.now();
     return sessions.filter((s) => {
+      if (s.sessionEndTime) {
+        const cutoffMs = new Date(s.sessionEndTime).getTime() + 20 * 60 * 1000;
+        if (!Number.isNaN(cutoffMs) && nowMs > cutoffMs) return false;
+      }
       if (branchFilter !== 'ALL' && s.branch.id !== branchFilter) return false;
       if (!q) return true;
       const specialties = s.doctor.specialties.map((sp) => sp.specialty.name).join(' ').toLowerCase();
