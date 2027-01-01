@@ -11,9 +11,9 @@ async function fetchPublicBranding(): Promise<{
 }> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 1500);
     const res = await fetch(`${API_BASE}/branding/public`, {
-      cache: 'no-store',
+      next: { revalidate: 60 },
       signal: controller.signal,
     });
     clearTimeout(timer);
@@ -61,13 +61,21 @@ const PREPAINT_BRANDING_SCRIPT = `
       document.title = b.siteName.trim();
     }
     if (b && b.faviconDataUrl && b.faviconDataUrl.trim()) {
+      var href = b.faviconDataUrl.trim();
       var links = document.querySelectorAll('link[rel*="icon"]');
-      for (var i = 0; i < links.length; i++) links[i].parentNode.removeChild(links[i]);
-      var link = document.createElement('link');
-      link.rel = 'icon';
-      link.type = 'image/png';
-      link.href = b.faviconDataUrl.trim();
-      document.head.appendChild(link);
+      if (links.length > 0) {
+        for (var i = 0; i < links.length; i++) {
+          links[i].setAttribute('href', href);
+          links[i].setAttribute('type', 'image/png');
+        }
+      } else {
+        var link = document.createElement('link');
+        link.rel = 'icon';
+        link.type = 'image/png';
+        link.href = href;
+        link.setAttribute('data-cms-favicon', 'true');
+        document.head.appendChild(link);
+      }
     }
   } catch (e) {}
 })();

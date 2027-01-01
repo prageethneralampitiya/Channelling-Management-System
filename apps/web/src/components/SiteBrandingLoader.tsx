@@ -20,20 +20,22 @@ function applyBrandingToDocument(branding: SiteBranding) {
   }
   if (branding.faviconDataUrl && branding.faviconDataUrl.trim()) {
     const href = branding.faviconDataUrl.trim();
-    // Remove ALL existing icon links (including Next.js default /icon) so Chrome always switches immediately
-    document.querySelectorAll('link[rel*="icon"]').forEach((el) => el.remove());
-
-    const iconLink = document.createElement('link');
-    iconLink.rel = 'icon';
-    iconLink.type = 'image/png';
-    iconLink.href = href;
-    document.head.appendChild(iconLink);
-
-    const shortcutLink = document.createElement('link');
-    shortcutLink.rel = 'shortcut icon';
-    shortcutLink.type = 'image/png';
-    shortcutLink.href = href;
-    document.head.appendChild(shortcutLink);
+    // Update existing icon links IN-PLACE without removing React-managed <head> nodes
+    // (removing React-managed <link> elements breaks Next.js App Router soft navigation!)
+    const existing = document.querySelectorAll<HTMLLinkElement>('link[rel*="icon"]');
+    if (existing.length > 0) {
+      existing.forEach((el) => {
+        el.type = 'image/png';
+        el.href = href;
+      });
+    } else {
+      const iconLink = document.createElement('link');
+      iconLink.rel = 'icon';
+      iconLink.type = 'image/png';
+      iconLink.href = href;
+      iconLink.setAttribute('data-cms-favicon', 'true');
+      document.head.appendChild(iconLink);
+    }
   }
 }
 
