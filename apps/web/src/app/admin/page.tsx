@@ -107,7 +107,7 @@ const NAV_ITEMS: NavItem[] = [
     id: 'settings',
     label: 'Settings & Printers',
     icon: Settings,
-    roles: ['SUPER_ADMIN', 'CLINIC_OWNER'],
+    roles: ['SUPER_ADMIN'],
   },
   { id: 'audit', label: 'Audit Logs', icon: History, roles: ['SUPER_ADMIN', 'CLINIC_OWNER'] },
 ];
@@ -201,12 +201,8 @@ function AdminPortalContent() {
   }
 
   const tenantKey = selectedTenantId || user?.tenantId || 'default';
-  const canOpenReception = roles.some((r) =>
-    ['SUPER_ADMIN', 'CLINIC_OWNER', 'RECEPTIONIST'].includes(r),
-  );
-  const canOpenDoctor = roles.some((r) =>
-    ['SUPER_ADMIN', 'CLINIC_OWNER', 'DOCTOR'].includes(r),
-  );
+  const canOpenReception = roles.some((r) => ['SUPER_ADMIN', 'RECEPTIONIST'].includes(r));
+  const canOpenDoctor = roles.some((r) => ['SUPER_ADMIN', 'DOCTOR'].includes(r));
 
   return (
     <div className="flex min-h-screen bg-slate-50">

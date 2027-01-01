@@ -50,12 +50,8 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
     !roles.includes('SUPER_ADMIN') &&
     !roles.includes('CLINIC_OWNER') &&
     !roles.includes('BRANCH_MANAGER');
-  const canOpenReception = roles.some((r) =>
-    ['SUPER_ADMIN', 'CLINIC_OWNER', 'RECEPTIONIST'].includes(r),
-  );
-  const canOpenDoctor = roles.some((r) =>
-    ['SUPER_ADMIN', 'CLINIC_OWNER', 'DOCTOR'].includes(r),
-  );
+  const canOpenReception = roles.some((r) => ['SUPER_ADMIN', 'RECEPTIONIST'].includes(r));
+  const canOpenDoctor = roles.some((r) => ['SUPER_ADMIN', 'DOCTOR'].includes(r));
 
   // Pharmacy-only overview state
   const [stockAlerts, setStockAlerts] = useState<any>(null);
