@@ -9,7 +9,6 @@ import {
   Printer,
   Search,
   Stethoscope,
-  Tv,
   UserCheck,
   AlertCircle,
 } from 'lucide-react';
@@ -413,16 +412,6 @@ export default function PatientBookingPortal() {
             </div>
           </div>
           <nav className="flex shrink-0 items-center gap-1.5 text-xs font-medium sm:gap-2 sm:text-sm">
-            <Link
-              href="/tv"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 py-2 text-slate-700 hover:bg-slate-100 sm:px-3"
-            >
-              <Tv className="h-4 w-4" />
-              <span className="hidden sm:inline">Waiting Room TV</span>
-              <span className="sm:hidden">TV</span>
-            </Link>
             <Link
               href="/login"
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-white hover:bg-slate-800 sm:px-4"
