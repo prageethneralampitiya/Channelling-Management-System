@@ -478,6 +478,8 @@ export function buildReceiptHtml(
       font-family: Arial, Helvetica, sans-serif;
       font-size: ${isCompact ? '11.5px' : '13px'};
       line-height: ${isCompact ? '1.3' : '1.4'};
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
     .wrap { display: flex; flex-direction: column; gap: ${isCompact ? '6px' : '10px'}; }
     .hdr { display: flex; align-items: center; justify-content: center; gap: 8px; }
@@ -489,7 +491,16 @@ export function buildReceiptHtml(
     .hdr-tel { font-size: ${isCompact ? '11px' : '13px'}; white-space: nowrap; }
     .solid-line { border-top: 2px solid #000; }
     .doc-title { text-align: center; font-size: ${isCompact ? '12px' : '14px'}; font-weight: 700; letter-spacing: 2px; }
-    .dup-bar { background: #000; color: #fff; text-align: center; font-weight: 700; padding: 4px 0; font-size: 11px; }
+    .dup-bar {
+      background: #000 !important;
+      color: #fff !important;
+      text-align: center;
+      font-weight: 700;
+      padding: 4px 0;
+      font-size: 11px;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
     .col { display: flex; flex-direction: column; gap: ${isCompact ? '2px' : '3px'}; }
     .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
     .box { border: 2px solid #000; padding: ${isCompact ? '5px 7px' : '7px 9px'}; display: flex; flex-direction: column; gap: ${isCompact ? '2px' : '3px'}; }
