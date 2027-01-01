@@ -17,16 +17,20 @@ function applyBrandingToDocument(branding: SiteBranding) {
   }
   if (branding.faviconDataUrl && branding.faviconDataUrl.trim()) {
     const href = branding.faviconDataUrl.trim();
-    const rels = ['icon', 'shortcut icon', 'apple-touch-icon'];
-    for (const rel of rels) {
-      let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
-      if (!link) {
-        link = document.createElement('link');
-        link.rel = rel;
-        document.head.appendChild(link);
-      }
-      link.href = href;
-    }
+    // Remove ALL existing icon links (including Next.js default /icon) so Chrome always switches immediately
+    document.querySelectorAll('link[rel*="icon"]').forEach((el) => el.remove());
+
+    const iconLink = document.createElement('link');
+    iconLink.rel = 'icon';
+    iconLink.type = 'image/png';
+    iconLink.href = href;
+    document.head.appendChild(iconLink);
+
+    const shortcutLink = document.createElement('link');
+    shortcutLink.rel = 'shortcut icon';
+    shortcutLink.type = 'image/png';
+    shortcutLink.href = href;
+    document.head.appendChild(shortcutLink);
   }
 }
 
