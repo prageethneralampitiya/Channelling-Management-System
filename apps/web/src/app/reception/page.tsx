@@ -1899,7 +1899,7 @@ function ReceptionPortalContent() {
                               <RotateCcw className="h-3.5 w-3.5" /> Recall
                             </button>
                           )}
-                          {(entry.status === 'BOOKED' || entry.status === 'WAITING') && (
+                          {entry.status === 'BOOKED' && totalPaid <= 0 && !isRefunded && (
                             <button
                               type="button"
                               onClick={() =>
@@ -2102,7 +2102,7 @@ function ReceptionPortalContent() {
                                     <RotateCcw className="h-3 w-3" /> Recall
                                   </button>
                                 )}
-                                {(entry.status === 'BOOKED' || entry.status === 'WAITING') && (
+                                {entry.status === 'BOOKED' && totalPaid <= 0 && !isRefunded && (
                                   <button
                                     type="button"
                                     onClick={() =>

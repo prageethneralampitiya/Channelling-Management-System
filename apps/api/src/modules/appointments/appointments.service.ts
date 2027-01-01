@@ -308,7 +308,14 @@ export class AppointmentsService {
   ) {
     const appointment = await this.prisma.appointment.findFirst({
       where: { id: appointmentId, tenantId },
-      include: { queueEntry: true, session: true },
+      include: {
+        queueEntry: true,
+        session: true,
+        payments: {
+          where: { status: { in: [PaymentStatus.PAID, PaymentStatus.PARTIALLY_PAID] } },
+          select: { amount: true },
+        },
+      },
     });
 
     if (!appointment) throw new NotFoundException('Appointment not found');
@@ -319,6 +326,12 @@ export class AppointmentsService {
     }
     if (appointment.status === AppointmentStatus.COMPLETED) {
       throw new BadRequestException('Completed appointments cannot be cancelled');
+    }
+    const netPaid = appointment.payments.reduce((sum, p) => sum + Number(p.amount), 0);
+    if (netPaid > 0) {
+      throw new BadRequestException(
+        'Cannot cancel a paid appointment — please use Refund instead.',
+      );
     }
 
     await this.prisma.$transaction(async (tx) => {
