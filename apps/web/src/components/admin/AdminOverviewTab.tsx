@@ -214,14 +214,10 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
         <div className="rounded-2xl bg-gradient-to-r from-slate-900 to-teal-900 p-6 text-white">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <span className="inline-block rounded-full bg-white/15 px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wide">
-                {overview.tenant.planCode} · {overview.tenant.isActive ? 'Active' : 'Suspended'}
-              </span>
-              <h2 className="mt-2 text-2xl font-bold">{overview.tenant.name}</h2>
-              <p className="text-xs text-teal-100">
-                Slug: <span className="font-mono">{overview.tenant.slug}</span> · Currency:{' '}
-                {overview.tenant.currency} · Timezone: {overview.tenant.timezone}
-              </p>
+              <h2 className="text-2xl font-bold tracking-tight">{overview.tenant.name}</h2>
+              {overview.tenant.address && (
+                <p className="mt-1 text-xs text-teal-100/90">{overview.tenant.address}</p>
+              )}
             </div>
             <div className="text-right text-xs text-teal-100">
               <div className="font-semibold text-white">{user?.fullName}</div>
@@ -229,7 +225,7 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
               <div className="mt-1 flex flex-wrap justify-end gap-1">
                 {roles.map((r) => (
                   <span key={r} className="rounded bg-teal-500/30 px-2 py-0.5 text-[10px] font-semibold">
-                    {r}
+                    {r.replace(/_/g, ' ')}
                   </span>
                 ))}
               </div>
