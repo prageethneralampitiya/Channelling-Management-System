@@ -134,43 +134,39 @@ function canvasToEscPosRaster(canvas: HTMLCanvasElement): number[] {
 
   const bytes: number[] = [];
   bytes.push(0x1b, 0x40); // ESC @ init
+  bytes.push(0x1b, 0x33, 0x00); // ESC 3 0 — zero line spacing so raster strips have ZERO gaps
   bytes.push(0x1b, 0x61, 0x01); // Center align
 
-  const STRIP_HEIGHT = 256;
-  for (let stripY = 0; stripY < height; stripY += STRIP_HEIGHT) {
-    const h = Math.min(STRIP_HEIGHT, height - stripY);
-    const xL = bytesPerRow & 0xff;
-    const xH = (bytesPerRow >> 8) & 0xff;
-    const yL = h & 0xff;
-    const yH = (h >> 8) & 0xff;
+  const xL = bytesPerRow & 0xff;
+  const xH = (bytesPerRow >> 8) & 0xff;
+  const yL = height & 0xff;
+  const yH = (height >> 8) & 0xff;
 
-    // GS v 0 m xL xH yL yH
-    bytes.push(0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH);
+  // Single unified GS v 0 raster command (no horizontal strip seams on Xprinter XP-80)
+  bytes.push(0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH);
 
-    for (let row = 0; row < h; row++) {
-      const py = stripY + row;
-      for (let bx = 0; bx < bytesPerRow; bx++) {
-        let byte = 0;
-        for (let bit = 0; bit < 8; bit++) {
-          const px = bx * 8 + bit;
-          if (px < width) {
-            const idx = (py * width + px) * 4;
-            const r = imgData[idx];
-            const g = imgData[idx + 1];
-            const b = imgData[idx + 2];
-            const a = imgData[idx + 3];
-            // White background assumption for semi-transparent pixels
-            const lum = a < 40 ? 255 : 0.299 * r + 0.587 * g + 0.114 * b;
-            if (lum < 175) {
-              byte |= 0x80 >> bit;
-            }
+  for (let py = 0; py < height; py++) {
+    for (let bx = 0; bx < bytesPerRow; bx++) {
+      let byte = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const px = bx * 8 + bit;
+        if (px < width) {
+          const idx = (py * width + px) * 4;
+          const r = imgData[idx];
+          const g = imgData[idx + 1];
+          const b = imgData[idx + 2];
+          const a = imgData[idx + 3];
+          const lum = a < 40 ? 255 : 0.299 * r + 0.587 * g + 0.114 * b;
+          if (lum < 175) {
+            byte |= 0x80 >> bit;
           }
         }
-        bytes.push(byte);
       }
+      bytes.push(byte);
     }
   }
 
+  bytes.push(0x1b, 0x32); // ESC 2 — restore default line spacing
   bytes.push(0x1b, 0x64, 0x04); // Feed 4 lines before cut
   bytes.push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0 — partial auto-cut
   return bytes;
@@ -194,10 +190,11 @@ export async function buildModernEscPosRasterBytes(
   const fields = isOfficeCopy ? tpl.officeFields : tpl.customerFields;
   const is58mm = receipt.printer?.paperWidthMm === 58;
 
-  // Native 203 DPI dot width: 576px for 80mm, 384px for 58mm
-  const W = is58mm ? 384 : 576;
-  const S = is58mm ? 0.67 : 1; // Scale factor for 58mm
-  const PAD = Math.round((isCompact ? 16 : 24) * S);
+  // Safe universal 203 DPI dot width: 512px for 80mm (fits BOTH 512-dot & 576-dot Xprinter XP-80
+  // with zero right-edge clipping!), 384px for 58mm
+  const W = is58mm ? 384 : 512;
+  const S = is58mm ? 0.67 : 512 / 576;
+  const PAD = Math.round((isCompact ? 12 : 18) * S);
   const L = PAD;
   const R = W - PAD;
   const CONTENT_W = R - L;
