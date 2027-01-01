@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
-import { BookingSource, PaymentMethod, RoleCode } from '@prisma/client';
+import { BookingSource, PaymentMethod, PaymentStatus, RoleCode } from '@prisma/client';
 import { AppointmentsService } from './appointments.service';
 import { SmsService } from '../sms/sms.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -9,7 +9,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { RateLimit, RateLimitGuard } from '../../common/guards/rate-limit.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
-import { resolveTenantId } from '../../common/utils/tenant-scope';
+import { getBranchFilter, resolveTenantId } from '../../common/utils/tenant-scope';
 
 class StaffBookingDto {
   @IsString()
@@ -136,6 +136,56 @@ export class AppointmentsController {
       checkInImmediately: false,
       markPaid: false,
     });
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleCode.SUPER_ADMIN, RoleCode.CLINIC_OWNER, RoleCode.BRANCH_MANAGER, RoleCode.RECEPTIONIST)
+  @Get('recent-online')
+  async getRecentOnlineBookings(@CurrentUser() user: AuthUser) {
+    const tenantId = await resolveTenantId(user, this.prisma);
+    const branchId = getBranchFilter(user);
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const rows = await this.prisma.appointment.findMany({
+      where: {
+        tenantId,
+        ...(branchId ? { branchId } : {}),
+        bookingSource: BookingSource.ONLINE,
+        createdAt: { gte: since },
+      },
+      include: {
+        patient: { select: { fullName: true, mobile: true, patientCode: true } },
+        session: {
+          select: {
+            id: true,
+            label: true,
+            sessionDate: true,
+            doctor: { select: { fullName: true } },
+          },
+        },
+        queueEntry: { select: { queueNumber: true, status: true } },
+        payments: { select: { status: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 25,
+    });
+
+    return rows.map((r) => ({
+      id: r.id,
+      createdAt: r.createdAt,
+      sessionId: r.session.id,
+      doctorName: r.session.doctor?.fullName || 'Doctor',
+      sessionLabel: r.session.label,
+      sessionDate: r.session.sessionDate,
+      queueNumber: r.queueEntry?.queueNumber ?? null,
+      queueStatus: r.queueEntry?.status ?? 'BOOKED',
+      patientName: r.patient.fullName,
+      patientMobile: r.patient.mobile,
+      channelChitNumber: r.channelChitNumber,
+      isPaid: r.payments.some(
+        (p) => p.status === PaymentStatus.PAID || p.status === PaymentStatus.PARTIALLY_PAID,
+      ),
+    }));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

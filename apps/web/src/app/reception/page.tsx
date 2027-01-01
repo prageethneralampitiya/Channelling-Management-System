@@ -32,6 +32,9 @@ import {
   Plus,
   CalendarCheck,
   Package,
+  Bell,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { apiFetch, getStoredUser, logoutSession, WS_BASE } from '@/lib/api';
 import {
@@ -188,6 +191,28 @@ function ReceptionPortalContent() {
 
   // Mobile app workspace tab (only affects < lg screens; desktop shows all 3 columns)
   const [mobileDeskTab, setMobileDeskTab] = useState<'queue' | 'book' | 'stock'>('queue');
+
+  // Online Appointment Notifications (under Low Stock)
+  const [onlineNotifs, setOnlineNotifs] = useState<
+    Array<{
+      id: string;
+      createdAt: string;
+      sessionId: string;
+      doctorName: string;
+      sessionLabel: string;
+      sessionDate: string;
+      queueNumber: number | null;
+      queueStatus: string;
+      patientName: string;
+      patientMobile: string;
+      channelChitNumber: string;
+      isPaid: boolean;
+    }>
+  >([]);
+  const [seenNotifIds, setSeenNotifIds] = useState<string[]>([]);
+  const [notifSoundEnabled, setNotifSoundEnabled] = useState(true);
+  const knownNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifInitializedRef = useRef(false);
 
   // Today's Doctors view state
   const [doctorSearch, setDoctorSearch] = useState('');
@@ -472,6 +497,98 @@ function ReceptionPortalContent() {
 
   const showStockSidebar = Boolean(
     stockAlerts?.inventoryEnabled && stockAlerts?.receptionStockViewEnabled,
+  );
+
+  function playNotifChime() {
+    if (!notifSoundEnabled || typeof window === 'undefined') return;
+    try {
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(1175, now + 0.12);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    } catch {
+      // ignore autoplay block
+    }
+  }
+
+  async function loadOnlineNotifs() {
+    try {
+      const list = await apiFetch<typeof onlineNotifs>('/appointments/recent-online');
+      if (!Array.isArray(list)) return;
+      if (notifInitializedRef.current) {
+        const hasBrandNew = list.some((item) => !knownNotifIdsRef.current.has(item.id));
+        if (hasBrandNew) {
+          playNotifChime();
+        }
+      } else {
+        notifInitializedRef.current = true;
+      }
+      list.forEach((item) => knownNotifIdsRef.current.add(item.id));
+      setOnlineNotifs(list);
+    } catch {
+      // ignore transient errors
+    }
+  }
+
+  function markNotifSeen(id: string) {
+    setSeenNotifIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev.slice(-100), id];
+      try {
+        window.localStorage.setItem('cms_seen_online_notifs_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }
+
+  function markAllNotifsSeen() {
+    const allIds = onlineNotifs.map((n) => n.id);
+    setSeenNotifIds((prev) => {
+      const merged = Array.from(new Set([...prev, ...allIds])).slice(-150);
+      try {
+        window.localStorage.setItem('cms_seen_online_notifs_v1', JSON.stringify(merged));
+      } catch {
+        // ignore
+      }
+      return merged;
+    });
+  }
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('cms_seen_online_notifs_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setSeenNotifIds(parsed);
+      }
+    } catch {
+      // ignore
+    }
+    loadOnlineNotifs();
+    const timer = window.setInterval(() => {
+      loadOnlineNotifs();
+    }, 8000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const unreadOnlineCount = useMemo(
+    () => onlineNotifs.filter((n) => !seenNotifIds.includes(n.id)).length,
+    [onlineNotifs, seenNotifIds],
   );
 
   // ---- Today's Doctors handlers ----
@@ -2170,77 +2287,184 @@ function ReceptionPortalContent() {
               </div>
             </section>
 
-            {/* RIGHT (260px): Live Low Stock Alerts Sidebar */}
-            {showStockSidebar && (
-              <aside
-                className={`${
-                  mobileDeskTab === 'stock' ? 'flex' : 'hidden lg:flex'
-                } w-full shrink-0 flex-col overflow-hidden rounded-xl border border-[#e2e8f0] bg-white p-3.5 lg:w-[260px]`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-[#111827]">Low Stock</h2>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                      (stockAlerts.lowStockCount || 0) + (stockAlerts.outOfStockCount || 0) > 0
-                        ? 'bg-[#fdecc8] text-[#7c4a03]'
-                        : 'bg-[#e9f7f3] text-[#1d5c53]'
-                    }`}
-                  >
-                    {stockAlerts.lowStockItems?.length ?? 0}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-[11px] text-[#64748b]">
-                  {stockAlerts.totalItems} items tracked ·{' '}
-                  {stockAlerts.receptionStockUpdateEnabled ? 'update enabled' : 'read-only'}
-                </p>
-
-                {stockAlerts.receptionStockUpdateEnabled && (
-                  <Link
-                    href="/admin?tab=inventory"
-                    className="mt-2 inline-flex items-center justify-center rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-1.5 text-xs font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
-                  >
-                    Update Stock →
-                  </Link>
-                )}
-
-                {stockAlerts.expiringSoonCount > 0 && (
-                  <div className="mt-2 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[11px] font-semibold text-orange-800">
-                    {stockAlerts.expiringSoonCount} batch(es) expiring soon
+            {/* RIGHT (260px): Live Low Stock Alerts + Online Booking Notifications Sidebar */}
+            <aside
+              className={`${
+                mobileDeskTab === 'stock' ? 'flex' : 'hidden lg:flex'
+              } w-full shrink-0 flex-col gap-3 lg:w-[260px] lg:min-h-0`}
+            >
+              {/* Layer 1: Low Stock (when enabled) */}
+              {showStockSidebar && (
+                <div className="flex max-h-[46%] flex-col overflow-hidden rounded-xl border border-[#e2e8f0] bg-white p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-bold text-[#111827]">Low Stock</h2>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        (stockAlerts.lowStockCount || 0) + (stockAlerts.outOfStockCount || 0) > 0
+                          ? 'bg-[#fdecc8] text-[#7c4a03]'
+                          : 'bg-[#e9f7f3] text-[#1d5c53]'
+                      }`}
+                    >
+                      {stockAlerts.lowStockItems?.length ?? 0}
+                    </span>
                   </div>
-                )}
+                  <p className="mt-0.5 text-[11px] text-[#64748b]">
+                    {stockAlerts.totalItems} items tracked ·{' '}
+                    {stockAlerts.receptionStockUpdateEnabled ? 'update enabled' : 'read-only'}
+                  </p>
+
+                  {stockAlerts.receptionStockUpdateEnabled && (
+                    <Link
+                      href="/admin?tab=inventory"
+                      className="mt-2 inline-flex items-center justify-center rounded-lg border border-[#9fd3c9] bg-[#eefaf7] px-2.5 py-1.5 text-xs font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
+                    >
+                      Update Stock →
+                    </Link>
+                  )}
+
+                  {stockAlerts.expiringSoonCount > 0 && (
+                    <div className="mt-2 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[11px] font-semibold text-orange-800">
+                      {stockAlerts.expiringSoonCount} batch(es) expiring soon
+                    </div>
+                  )}
+
+                  <div className="mt-2.5 flex-1 space-y-2 overflow-y-auto">
+                    {stockAlerts.lowStockItems?.length > 0 ? (
+                      stockAlerts.lowStockItems.map((item: any) => (
+                        <div
+                          key={item.id}
+                          className={`rounded-lg border px-2.5 py-2 text-xs ${
+                            item.isOutOfStock
+                              ? 'border-[#f3b4b4] bg-[#fef1f1] text-rose-900'
+                              : 'border-[#f0d58a] bg-[#fff8e6] text-[#7c4a03]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-semibold leading-snug">
+                              {item.name} {item.strength || ''}
+                            </span>
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          </div>
+                          <div className="mt-1 text-[11px] font-medium">
+                            {item.isOutOfStock
+                              ? 'Out of stock (0 left)'
+                              : `${item.usableQty} ${item.baseUnit}s left`}
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="rounded-lg border border-[#bfe3da] bg-[#eefaf7] px-3 py-3 text-xs font-medium text-[#1d5c53]">
+                        All stocked. No low items.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Layer 2: Live Online Booking Notifications */}
+              <div className="flex min-h-[220px] flex-1 flex-col overflow-hidden rounded-xl border border-[#e2e8f0] bg-white p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Bell
+                      className={`h-4 w-4 ${
+                        unreadOnlineCount > 0 ? 'text-[#2f7f73]' : 'text-[#64748b]'
+                      }`}
+                    />
+                    <h2 className="text-sm font-bold text-[#111827]">Notifications</h2>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setNotifSoundEnabled((v) => !v)}
+                      title={notifSoundEnabled ? 'Mute sound alert' : 'Unmute sound alert'}
+                      className="rounded p-1 text-[#64748b] hover:bg-slate-100 hover:text-[#111827]"
+                    >
+                      {notifSoundEnabled ? (
+                        <Volume2 className="h-3.5 w-3.5" />
+                      ) : (
+                        <VolumeX className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        unreadOnlineCount > 0
+                          ? 'bg-[#2f7f73] text-white'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {unreadOnlineCount}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-[#64748b]">
+                  <span>Online bookings (24h)</span>
+                  {unreadOnlineCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={markAllNotifsSeen}
+                      className="font-semibold text-[#2f7f73] hover:underline"
+                    >
+                      Mark read
+                    </button>
+                  )}
+                </div>
 
                 <div className="mt-2.5 flex-1 space-y-2 overflow-y-auto">
-                  {stockAlerts.lowStockItems?.length > 0 ? (
-                    stockAlerts.lowStockItems.map((item: any) => (
-                      <div
-                        key={item.id}
-                        className={`rounded-lg border px-2.5 py-2 text-xs ${
-                          item.isOutOfStock
-                            ? 'border-[#f3b4b4] bg-[#fef1f1] text-rose-900'
-                            : 'border-[#f0d58a] bg-[#fff8e6] text-[#7c4a03]'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="font-semibold leading-snug">
-                            {item.name} {item.strength || ''}
-                          </span>
-                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        </div>
-                        <div className="mt-1 text-[11px] font-medium">
-                          {item.isOutOfStock
-                            ? 'Out of stock (0 left)'
-                            : `${item.usableQty} ${item.baseUnit}s left`}
-                        </div>
-                      </div>
-                    ))
+                  {onlineNotifs.length > 0 ? (
+                    onlineNotifs.map((n) => {
+                      const isUnread = !seenNotifIds.includes(n.id);
+                      return (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            markNotifSeen(n.id);
+                            if (n.sessionId && sessions.some((s) => s.id === n.sessionId)) {
+                              setSelectedSessionId(n.sessionId);
+                            }
+                            setMobileDeskTab('queue');
+                          }}
+                          className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition ${
+                            isUnread
+                              ? 'border-[#8fd1c4] bg-[#eefaf7] hover:bg-[#e1f5ef]'
+                              : 'border-[#e2e8f0] bg-[#f8fafc] hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-1.5">
+                            <span className="font-bold text-[#111827] leading-snug">
+                              {n.patientName}
+                              {n.queueNumber !== null ? ` (#${n.queueNumber})` : ''}
+                            </span>
+                            {isUnread && (
+                              <span className="shrink-0 rounded bg-[#2f7f73] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                                NEW
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] font-medium text-[#334155]">
+                            {n.doctorName}
+                          </div>
+                          <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-[#64748b]">
+                            <span>{n.patientMobile}</span>
+                            <span>
+                              {new Date(n.createdAt).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
                   ) : (
-                    <div className="rounded-lg border border-[#bfe3da] bg-[#eefaf7] px-3 py-3 text-xs font-medium text-[#1d5c53]">
-                      All stocked. No low items.
+                    <div className="rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-3 py-4 text-center text-[11px] text-[#64748b]">
+                      No online appointments yet today. New bookings will appear here automatically.
                     </div>
                   )}
                 </div>
-              </aside>
-            )}
+              </div>
+            </aside>
           </div>
         </main>
       ) : (
@@ -2727,47 +2951,41 @@ function ReceptionPortalContent() {
             <span>Doctors</span>
           </button>
 
-          {showStockSidebar ? (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('desk');
-                setMobileDeskTab('stock');
-              }}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('desk');
+              setMobileDeskTab('stock');
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+              activeView === 'desk' && mobileDeskTab === 'stock'
+                ? 'text-[#1d5c53]'
+                : 'text-slate-500 active:bg-slate-100'
+            }`}
+          >
+            <div
+              className={`relative flex h-7 w-12 items-center justify-center rounded-full transition ${
                 activeView === 'desk' && mobileDeskTab === 'stock'
-                  ? 'text-[#1d5c53]'
-                  : 'text-slate-500 active:bg-slate-100'
+                  ? 'bg-[#e9f7f3] text-[#1d5c53]'
+                  : ''
               }`}
             >
-              <div
-                className={`relative flex h-7 w-12 items-center justify-center rounded-full transition ${
-                  activeView === 'desk' && mobileDeskTab === 'stock'
-                    ? 'bg-[#e9f7f3] text-[#1d5c53]'
-                    : ''
-                }`}
-              >
-                <Package className="h-4 w-4" />
-                {((stockAlerts?.lowStockCount || 0) + (stockAlerts?.outOfStockCount || 0)) > 0 && (
-                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white">
-                    {(stockAlerts?.lowStockCount || 0) + (stockAlerts?.outOfStockCount || 0)}
-                  </span>
-                )}
-              </div>
-              <span>Stock</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowDirectory(true)}
-              className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold text-slate-500 active:bg-slate-100"
-            >
-              <div className="flex h-7 w-12 items-center justify-center rounded-full">
-                <Search className="h-4 w-4" />
-              </div>
-              <span>Patients</span>
-            </button>
-          )}
+              <Bell className="h-4 w-4" />
+              {unreadOnlineCount +
+                (showStockSidebar
+                  ? (stockAlerts?.lowStockCount || 0) + (stockAlerts?.outOfStockCount || 0)
+                  : 0) >
+                0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2f7f73] px-1 text-[9px] font-bold text-white">
+                  {unreadOnlineCount +
+                    (showStockSidebar
+                      ? (stockAlerts?.lowStockCount || 0) + (stockAlerts?.outOfStockCount || 0)
+                      : 0)}
+                </span>
+              )}
+            </div>
+            <span>Alerts</span>
+          </button>
         </div>
       </nav>
 
