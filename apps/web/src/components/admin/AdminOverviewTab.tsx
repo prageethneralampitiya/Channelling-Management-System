@@ -4,15 +4,20 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import QRCode from 'qrcode';
 import {
+  AlertTriangle,
   Building2,
   Calendar,
   CheckCircle2,
+  Clock,
   DollarSign,
   ExternalLink,
   Globe,
   KeyRound,
+  Package,
+  Pill,
   ShieldCheck,
   Stethoscope,
+  TrendingUp,
   Tv,
   Users,
 } from 'lucide-react';
@@ -40,12 +45,21 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
   const [twoFaBusy, setTwoFaBusy] = useState(false);
 
   const roles: string[] = user?.roles || [];
+  const isPharmacistOnly =
+    roles.includes('PHARMACIST') &&
+    !roles.includes('SUPER_ADMIN') &&
+    !roles.includes('CLINIC_OWNER') &&
+    !roles.includes('BRANCH_MANAGER');
   const canOpenReception = roles.some((r) =>
     ['SUPER_ADMIN', 'CLINIC_OWNER', 'RECEPTIONIST'].includes(r),
   );
   const canOpenDoctor = roles.some((r) =>
     ['SUPER_ADMIN', 'CLINIC_OWNER', 'DOCTOR'].includes(r),
   );
+
+  // Pharmacy-only overview state
+  const [stockAlerts, setStockAlerts] = useState<any>(null);
+  const [pharmacySales, setPharmacySales] = useState<any[]>([]);
 
   useEffect(() => {
     setError('');
@@ -55,7 +69,15 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
     apiFetch('/auth/me')
       .then((me) => setTwoFaEnabled(Boolean(me?.twoFaEnabled)))
       .catch(() => {});
-  }, [tenantKey]);
+    if (isPharmacistOnly) {
+      apiFetch('/inventory/alerts')
+        .then(setStockAlerts)
+        .catch(() => setStockAlerts(null));
+      apiFetch<any[]>('/pharmacy/sales')
+        .then(setPharmacySales)
+        .catch(() => setPharmacySales([]));
+    }
+  }, [tenantKey, isPharmacistOnly]);
 
   useEffect(() => {
     if (!twoFaSetup?.otpauthUri) {
@@ -185,52 +207,259 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
         </div>
       )}
 
-      {/* KPI Grid */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {overview?.platformStats && (
-          <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
-            <div className="flex items-center justify-between text-xs font-medium text-indigo-700">
-              SaaS Clinics <Globe className="h-4 w-4" />
+      {/* KPI Grid — Pharmacist sees Pharmacy & Stock Overview; others see Clinic Overview */}
+      {isPharmacistOnly ? (
+        (() => {
+          const now = new Date();
+          const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+          const startOfWeek = startOfToday - 6 * 86_400_000;
+          const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+          const summarizeSince = (sinceMs: number) => {
+            let bills = 0;
+            let revenue = 0;
+            let units = 0;
+            for (const sale of pharmacySales) {
+              const t = new Date(sale.createdAt).getTime();
+              if (Number.isNaN(t) || t < sinceMs) continue;
+              bills += 1;
+              const gross = Number(sale.totalAmount ?? 0);
+              const returned = (sale.returns || []).reduce(
+                (s: number, r: any) => s + Number(r.refundAmount ?? 0),
+                0,
+              );
+              revenue += Math.max(0, gross - returned);
+              units += (sale.items || []).reduce(
+                (s: number, it: any) => s + Number(it.quantity ?? 0),
+                0,
+              );
+            }
+            return { bills, revenue, units };
+          };
+
+          const todayStats = summarizeSince(startOfToday);
+          const weeklyStats = summarizeSince(startOfWeek);
+          const monthlyStats = summarizeSince(startOfMonth);
+          const lowItems: any[] = stockAlerts?.lowStockItems || [];
+          const expiryBatches: any[] = stockAlerts?.expiringBatches || [];
+
+          return (
+            <div className="space-y-6">
+              {/* Stock Health KPIs */}
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    Total Medicines <Package className="h-4 w-4 text-teal-600" />
+                  </div>
+                  <div className="mt-2 text-2xl font-bold text-slate-900">
+                    {stockAlerts?.totalItems ?? 0}
+                  </div>
+                  <div className="text-[11px] text-slate-500">Active catalogue items</div>
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-amber-800">
+                    Low / Out of Stock <AlertTriangle className="h-4 w-4 text-amber-600" />
+                  </div>
+                  <div className="mt-2 text-2xl font-bold text-amber-900">
+                    {stockAlerts?.lowStockCount ?? 0}
+                  </div>
+                  <div className="text-[11px] text-amber-700">
+                    {stockAlerts?.outOfStockCount ?? 0} completely out of stock
+                  </div>
+                </div>
+                <div className="rounded-xl border border-orange-200 bg-orange-50/60 p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-orange-800">
+                    Expiring Soon <Clock className="h-4 w-4 text-orange-600" />
+                  </div>
+                  <div className="mt-2 text-2xl font-bold text-orange-900">
+                    {stockAlerts?.expiringSoonCount ?? 0}
+                  </div>
+                  <div className="text-[11px] text-orange-700">Batches expiring within 60 days</div>
+                </div>
+                <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-rose-800">
+                    Expired Batches <Pill className="h-4 w-4 text-rose-600" />
+                  </div>
+                  <div className="mt-2 text-2xl font-bold text-rose-900">
+                    {stockAlerts?.expiredCount ?? 0}
+                  </div>
+                  <div className="text-[11px] text-rose-700">Blocked from dispensing</div>
+                </div>
+              </div>
+
+              {/* Today / Weekly / Monthly Pharmacy Reports */}
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-teal-700">
+                    Today&apos;s Pharmacy Sales <TrendingUp className="h-4 w-4" />
+                  </div>
+                  <div className="mt-2 text-2xl font-bold text-slate-900">
+                    {currency} {todayStats.revenue.toLocaleString()}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">
+                    {todayStats.bills} bill(s) · {todayStats.units} unit(s) dispensed
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-indigo-700">
+                    Weekly Report (Last 7 Days) <Calendar className="h-4 w-4" />
+                  </div>
+                  <div className="mt-2 text-2xl font-bold text-slate-900">
+                    {currency} {weeklyStats.revenue.toLocaleString()}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">
+                    {weeklyStats.bills} bill(s) · {weeklyStats.units} unit(s) dispensed
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-emerald-700">
+                    Monthly Report (This Month) <DollarSign className="h-4 w-4" />
+                  </div>
+                  <div className="mt-2 text-2xl font-bold text-slate-900">
+                    {currency} {monthlyStats.revenue.toLocaleString()}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">
+                    {monthlyStats.bills} bill(s) · {monthlyStats.units} unit(s) dispensed
+                  </div>
+                </div>
+              </div>
+
+              {/* Low Stock & Expiry Alerts Lists */}
+              <div className="grid gap-6 lg:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                  <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <AlertTriangle className="h-4 w-4 text-amber-600" /> Low &amp; Out-of-Stock
+                    Medicines
+                  </h3>
+                  {lowItems.length === 0 ? (
+                    <p className="rounded-xl bg-emerald-50 px-3 py-3 text-xs font-medium text-emerald-800">
+                      All medicines are adequately stocked.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {lowItems.slice(0, 8).map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 py-2 text-xs"
+                        >
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              {item.name} {item.strength || ''}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Reorder level: {item.reorderLevel} {item.baseUnit}s
+                            </div>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              item.isOutOfStock
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {item.isOutOfStock
+                              ? 'OUT OF STOCK'
+                              : `${item.usableQty} ${item.baseUnit}s left`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                  <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Clock className="h-4 w-4 text-rose-600" /> Expiry Issues (Expired &amp; Expiring
+                    Soon)
+                  </h3>
+                  {expiryBatches.length === 0 ? (
+                    <p className="rounded-xl bg-emerald-50 px-3 py-3 text-xs font-medium text-emerald-800">
+                      No expired or soon-to-expire batches found.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {expiryBatches.slice(0, 8).map((b) => (
+                        <div
+                          key={b.id}
+                          className="flex items-center justify-between gap-2 py-2 text-xs"
+                        >
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              {b.itemName} {b.strength || ''}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Batch: <span className="font-mono">{b.batchNumber}</span> · Qty:{' '}
+                              {b.availableQty}
+                            </div>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              b.isExpired
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-orange-100 text-orange-800'
+                            }`}
+                          >
+                            {b.isExpired ? 'EXPIRED' : 'EXP'}{' '}
+                            {b.expiryDate
+                              ? new Date(b.expiryDate).toLocaleDateString('en-GB')
+                              : '—'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
-            <div className="mt-2 text-2xl font-bold text-indigo-900">
-              {overview.platformStats.activeTenantsCount} / {overview.platformStats.tenantsCount}
+          );
+        })()
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {overview?.platformStats && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-indigo-700">
+                SaaS Clinics <Globe className="h-4 w-4" />
+              </div>
+              <div className="mt-2 text-2xl font-bold text-indigo-900">
+                {overview.platformStats.activeTenantsCount} / {overview.platformStats.tenantsCount}
+              </div>
+              <div className="text-[11px] text-indigo-600">Active / Total Tenants</div>
             </div>
-            <div className="text-[11px] text-indigo-600">Active / Total Tenants</div>
+          )}
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              Branches / Doctors <Building2 className="h-4 w-4 text-teal-600" />
+            </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">
+              {overview?.counts?.branches ?? 0} / {overview?.counts?.doctors ?? 0}
+            </div>
           </div>
-        )}
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            Branches / Doctors <Building2 className="h-4 w-4 text-teal-600" />
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              Staff / Patients <Users className="h-4 w-4 text-teal-600" />
+            </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">
+              {overview?.counts?.staff ?? 0} / {overview?.counts?.patients ?? 0}
+            </div>
           </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">
-            {overview?.counts?.branches ?? 0} / {overview?.counts?.doctors ?? 0}
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              Today&apos;s Sessions / Bookings <Calendar className="h-4 w-4 text-teal-600" />
+            </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">
+              {overview?.counts?.todaySessions ?? 0} / {overview?.counts?.todayAppointments ?? 0}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              Waiting / Completed Today <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">
+              {overview?.counts?.todayWaiting ?? 0} / {overview?.counts?.todayCompleted ?? 0}
+            </div>
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            Staff / Patients <Users className="h-4 w-4 text-teal-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">
-            {overview?.counts?.staff ?? 0} / {overview?.counts?.patients ?? 0}
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            Today&apos;s Sessions / Bookings <Calendar className="h-4 w-4 text-teal-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">
-            {overview?.counts?.todaySessions ?? 0} / {overview?.counts?.todayAppointments ?? 0}
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            Waiting / Completed Today <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">
-            {overview?.counts?.todayWaiting ?? 0} / {overview?.counts?.todayCompleted ?? 0}
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Financial Summary (role-gated by API) */}
       {overview?.financialSummary && (
@@ -268,16 +497,17 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
       )}
 
       {/* Quick Portals + Self-Service Password */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <h3 className="mb-3 text-sm font-semibold text-slate-900">Quick Launch Portals</h3>
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            {canOpenReception && (
-              <Link
-                href="/reception"
-                className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-slate-800 hover:border-teal-400 hover:bg-teal-50"
-              >
-                <span className="flex items-center gap-2">
+      <div className={`grid gap-6 ${isPharmacistOnly ? '' : 'lg:grid-cols-2'}`}>
+        {!isPharmacistOnly && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5">
+            <h3 className="mb-3 text-sm font-semibold text-slate-900">Quick Launch Portals</h3>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {canOpenReception && (
+                <Link
+                  href="/reception"
+                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-slate-800 hover:border-teal-400 hover:bg-teal-50"
+                >
+                  <span className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-teal-600" /> Reception Desk
                 </span>
                 <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
@@ -316,6 +546,7 @@ export function AdminOverviewTab({ user, tenantKey }: Props) {
             </Link>
           </div>
         </div>
+        )}
 
         <form
           onSubmit={handleChangePassword}

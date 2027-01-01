@@ -660,17 +660,19 @@ export function InventoryTab({ user, tenantKey }: Props) {
         >
           <History className="h-3.5 w-3.5" /> Stock Ledger
         </button>
-        <button
-          type="button"
-          onClick={() => setSubView('modules')}
-          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] px-4 text-xs font-semibold transition ${
-            subView === 'modules'
-              ? 'bg-[#131a2e] text-white'
-              : 'border border-[#d5d9e2] bg-white text-[#131a2e] hover:bg-slate-50'
-          }`}
-        >
-          <ShieldCheck className="h-3.5 w-3.5" /> Module Controls
-        </button>
+        {isOwnerOrSuper && (
+          <button
+            type="button"
+            onClick={() => setSubView('modules')}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] px-4 text-xs font-semibold transition ${
+              subView === 'modules'
+                ? 'bg-[#131a2e] text-white'
+                : 'border border-[#d5d9e2] bg-white text-[#131a2e] hover:bg-slate-50'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" /> Module Controls
+          </button>
+        )}
       </div>
 
       {/* Error & Status Toast */}

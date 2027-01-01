@@ -243,41 +243,43 @@ function AdminPortalContent() {
             );
           })}
 
-          <div className="mt-4 border-t border-slate-200 pt-3">
-            <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              Operations
+          {!(roles.includes('PHARMACIST') && !isSuperAdmin && !roles.includes('CLINIC_OWNER')) && (
+            <div className="mt-4 border-t border-slate-200 pt-3">
+              <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                Operations
+              </div>
+              {canOpenReception && (
+                <Link
+                  href="/reception"
+                  className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Users className="h-4 w-4 text-teal-600" /> Reception Desk
+                </Link>
+              )}
+              {canOpenDoctor && (
+                <Link
+                  href="/doctor"
+                  className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Stethoscope className="h-4 w-4 text-teal-600" /> Doctor Console
+                </Link>
+              )}
+              <Link
+                href="/tv"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <Tv className="h-4 w-4 text-teal-600" /> Waiting Room TV
+              </Link>
+              <Link
+                href="/"
+                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <CalendarDays className="h-4 w-4 text-teal-600" /> Patient Booking
+              </Link>
             </div>
-            {canOpenReception && (
-              <Link
-                href="/reception"
-                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                <Users className="h-4 w-4 text-teal-600" /> Reception Desk
-              </Link>
-            )}
-            {canOpenDoctor && (
-              <Link
-                href="/doctor"
-                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                <Stethoscope className="h-4 w-4 text-teal-600" /> Doctor Console
-              </Link>
-            )}
-            <Link
-              href="/tv"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              <Tv className="h-4 w-4 text-teal-600" /> Waiting Room TV
-            </Link>
-            <Link
-              href="/"
-              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              <CalendarDays className="h-4 w-4 text-teal-600" /> Patient Booking
-            </Link>
-          </div>
+          )}
         </nav>
 
         <div className="border-t border-slate-200 p-3">
@@ -415,45 +417,47 @@ function AdminPortalContent() {
                   );
                 })}
 
-                <div className="mt-4 border-t border-slate-200 pt-3">
-                  <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                    Operations
+                {!(roles.includes('PHARMACIST') && !isSuperAdmin && !roles.includes('CLINIC_OWNER')) && (
+                  <div className="mt-4 border-t border-slate-200 pt-3">
+                    <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Operations
+                    </div>
+                    {canOpenReception && (
+                      <Link
+                        href="/reception"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Users className="h-4 w-4 text-teal-600" /> Reception Desk
+                      </Link>
+                    )}
+                    {canOpenDoctor && (
+                      <Link
+                        href="/doctor"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Stethoscope className="h-4 w-4 text-teal-600" /> Doctor Console
+                      </Link>
+                    )}
+                    <Link
+                      href="/tv"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <Tv className="h-4 w-4 text-teal-600" /> Waiting Room TV
+                    </Link>
+                    <Link
+                      href="/"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <CalendarDays className="h-4 w-4 text-teal-600" /> Patient Booking
+                    </Link>
                   </div>
-                  {canOpenReception && (
-                    <Link
-                      href="/reception"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-                    >
-                      <Users className="h-4 w-4 text-teal-600" /> Reception Desk
-                    </Link>
-                  )}
-                  {canOpenDoctor && (
-                    <Link
-                      href="/doctor"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-                    >
-                      <Stethoscope className="h-4 w-4 text-teal-600" /> Doctor Console
-                    </Link>
-                  )}
-                  <Link
-                    href="/tv"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    <Tv className="h-4 w-4 text-teal-600" /> Waiting Room TV
-                  </Link>
-                  <Link
-                    href="/"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    <CalendarDays className="h-4 w-4 text-teal-600" /> Patient Booking
-                  </Link>
-                </div>
+                )}
               </nav>
 
               <div className="border-t border-slate-200 p-3">
