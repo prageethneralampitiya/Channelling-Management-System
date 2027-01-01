@@ -30,6 +30,7 @@ export default function LoginPage() {
     siteName: '',
     faviconDataUrl: '',
     loginSubtitle: '',
+    hideFastLogin: false,
     showDemoQuickFill: true,
   });
 
@@ -399,7 +400,7 @@ export default function LoginPage() {
             )}
 
             {/* Fast-Login Quick-Fill for All Roles (Super Admin can turn OFF in Settings when going live) */}
-            {(branding.showDemoQuickFill ?? true) && mode === 'login' && (
+            {!branding.hideFastLogin && mode === 'login' && (
               <div className="mt-5 border-t border-slate-100 pt-4">
                 <p className="mb-2 text-[11px] font-medium text-slate-500">
                   Demo Quick-Fill (Admin@123):

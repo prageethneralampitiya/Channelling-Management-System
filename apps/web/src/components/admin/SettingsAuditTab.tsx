@@ -54,7 +54,7 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
     siteName: '',
     faviconDataUrl: '',
     loginSubtitle: '',
-    showDemoQuickFill: false,
+    hideFastLogin: false,
   });
   const [brandingSaving, setBrandingSaving] = useState(false);
 
@@ -77,6 +77,7 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
           siteName: string;
           faviconDataUrl: string;
           loginSubtitle?: string;
+          hideFastLogin?: boolean;
           showDemoQuickFill?: boolean;
         }>('/branding').catch(() => null),
       ]);
@@ -88,7 +89,7 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
           siteName: brandingData.siteName || '',
           faviconDataUrl: brandingData.faviconDataUrl || '',
           loginSubtitle: brandingData.loginSubtitle || '',
-          showDemoQuickFill: Boolean(brandingData.showDemoQuickFill),
+          hideFastLogin: Boolean(brandingData.hideFastLogin),
         });
       }
       if (b.length > 0 && !printerForm.branchId) {
@@ -160,10 +161,14 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
         siteName: string;
         faviconDataUrl: string;
         loginSubtitle?: string;
+        hideFastLogin?: boolean;
         showDemoQuickFill?: boolean;
       }>('/branding', {
         method: 'PUT',
-        body: JSON.stringify(brandingForm),
+        body: JSON.stringify({
+          ...brandingForm,
+          showDemoQuickFill: !brandingForm.hideFastLogin,
+        }),
       });
       notifySiteBrandingUpdated(saved);
       setSuccess('Site Name & Favicon updated across the platform.');
@@ -470,13 +475,13 @@ export function SettingsAuditTab({ mode, tenantKey }: Props) {
             <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700">
               <input
                 type="checkbox"
-                checked={brandingForm.showDemoQuickFill}
+                checked={!brandingForm.hideFastLogin}
                 onChange={(e) =>
-                  setBrandingForm({ ...brandingForm, showDemoQuickFill: e.target.checked })
+                  setBrandingForm({ ...brandingForm, hideFastLogin: !e.target.checked })
                 }
                 className="accent-teal-600"
               />
-              Show Demo Quick-Fill Buttons on Login Page
+              Show Fast-Login Quick-Fill Buttons on Login Page
             </label>
           </div>
 

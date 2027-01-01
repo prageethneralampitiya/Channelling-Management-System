@@ -9,6 +9,7 @@ export interface SiteBranding {
   siteName?: string;
   faviconDataUrl?: string;
   loginSubtitle?: string;
+  hideFastLogin?: boolean;
   showDemoQuickFill?: boolean;
 }
 

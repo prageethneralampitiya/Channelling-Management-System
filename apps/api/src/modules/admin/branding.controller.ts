@@ -27,6 +27,10 @@ class UpdateBrandingDto {
   @IsOptional()
   @IsBoolean()
   showDemoQuickFill?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  hideFastLogin?: boolean;
 }
 
 interface StoredBranding {
@@ -34,6 +38,7 @@ interface StoredBranding {
   faviconDataUrl?: string;
   loginSubtitle?: string;
   showDemoQuickFill?: boolean;
+  hideFastLogin?: boolean;
 }
 
 @Controller('branding')
@@ -59,11 +64,13 @@ export class BrandingController {
       });
       if (existingSetting && existingSetting.value && typeof existingSetting.value === 'object') {
         const v = existingSetting.value as StoredBranding;
+        const hideFastLogin = Boolean(v.hideFastLogin);
         return {
           siteName: v.siteName || '',
           faviconDataUrl: v.faviconDataUrl || '',
           loginSubtitle: v.loginSubtitle || '',
-          showDemoQuickFill: v.showDemoQuickFill ?? true,
+          hideFastLogin,
+          showDemoQuickFill: !hideFastLogin,
         };
       }
       const firstTenant = await this.prisma.tenant.findFirst({
@@ -75,6 +82,7 @@ export class BrandingController {
         siteName: firstTenant?.name || 'Clinic Management System',
         faviconDataUrl: '',
         loginSubtitle: '',
+        hideFastLogin: false,
         showDemoQuickFill: true,
       };
     }
@@ -83,11 +91,13 @@ export class BrandingController {
       where: { tenantId_key: { tenantId, key: BRANDING_KEY } },
     });
     const v = (row?.value && typeof row.value === 'object' ? row.value : {}) as StoredBranding;
+    const hideFastLogin = Boolean(v.hideFastLogin);
     return {
       siteName: v.siteName || '',
       faviconDataUrl: v.faviconDataUrl || '',
       loginSubtitle: v.loginSubtitle || '',
-      showDemoQuickFill: Boolean(v.showDemoQuickFill),
+      hideFastLogin,
+      showDemoQuickFill: !hideFastLogin,
     };
   }
 
@@ -100,11 +110,13 @@ export class BrandingController {
       where: { tenantId_key: { tenantId, key: BRANDING_KEY } },
     });
     const v = (row?.value && typeof row.value === 'object' ? row.value : {}) as StoredBranding;
+    const hideFastLogin = Boolean(v.hideFastLogin);
     return {
       siteName: v.siteName || '',
       faviconDataUrl: v.faviconDataUrl || '',
       loginSubtitle: v.loginSubtitle || '',
-      showDemoQuickFill: Boolean(v.showDemoQuickFill),
+      hideFastLogin,
+      showDemoQuickFill: !hideFastLogin,
     };
   }
 
@@ -120,6 +132,13 @@ export class BrandingController {
       ? existing.value
       : {}) as StoredBranding;
 
+    const hideFastLogin =
+      dto.hideFastLogin !== undefined
+        ? dto.hideFastLogin
+        : dto.showDemoQuickFill !== undefined
+          ? !dto.showDemoQuickFill
+          : Boolean(prev.hideFastLogin);
+
     const next = {
       siteName: dto.siteName !== undefined ? dto.siteName.trim() : prev.siteName || '',
       faviconDataUrl:
@@ -128,10 +147,8 @@ export class BrandingController {
           : prev.faviconDataUrl || '',
       loginSubtitle:
         dto.loginSubtitle !== undefined ? dto.loginSubtitle.trim() : prev.loginSubtitle || '',
-      showDemoQuickFill:
-        dto.showDemoQuickFill !== undefined
-          ? dto.showDemoQuickFill
-          : (prev.showDemoQuickFill ?? true),
+      hideFastLogin,
+      showDemoQuickFill: !hideFastLogin,
     };
 
     const saved = await this.prisma.clinicSetting.upsert({
