@@ -8,6 +8,7 @@ export function getToken(): string | null {
 
 export function setAuthSession(token: string, user: unknown) {
   if (typeof window === 'undefined') return;
+  localStorage.removeItem('cms_active_tenant_id');
   localStorage.setItem('cms_token', token);
   localStorage.setItem('cms_user', JSON.stringify(user));
 }
@@ -46,16 +47,19 @@ export function getStoredUser<T = any>(): T | null {
 
 export async function logoutSession(): Promise<void> {
   const token = getToken();
+  // Clear local session IMMEDIATELY before the network request so an in-flight
+  // logout response can NEVER wipe out a subsequent fast re-login!
+  clearAuthSession();
+  if (!token) return;
   try {
     await fetch(`${API_BASE}/auth/logout`, {
       method: 'POST',
       credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: { Authorization: `Bearer ${token}` },
+      keepalive: true,
     });
   } catch {
     // Best-effort server revocation
-  } finally {
-    clearAuthSession();
   }
 }
 
@@ -107,11 +111,13 @@ export async function apiFetch<T = any>(
     } catch {
       // Fall through to clearing session
     }
-    clearAuthSession();
+    if (getToken() === token) {
+      clearAuthSession();
+    }
   }
 
   if (!res.ok) {
-    if (res.status === 401 && path !== '/auth/login') {
+    if (res.status === 401 && path !== '/auth/login' && getToken() === token) {
       clearAuthSession();
     }
     const errBody = await res.json().catch(() => ({}));

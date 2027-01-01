@@ -83,17 +83,18 @@ export default function LoginPage() {
     }
   }
 
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
+  async function submitCredentials(targetEmail: string, targetPassword: string) {
+    if (loading) return;
     setLoading(true);
     setError('');
     setInfo('');
+    let succeeded = false;
     try {
       const data = await apiFetch('/auth/login', {
         method: 'POST',
         body: JSON.stringify({
-          email: email.trim(),
-          password,
+          email: targetEmail.trim(),
+          password: targetPassword,
           ...(mode === '2fa' && totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
         }),
       });
@@ -103,12 +104,20 @@ export default function LoginPage() {
         return;
       }
       setAuthSession(data.accessToken, data.user);
+      succeeded = true;
       redirectByRole(data.user.roles || []);
     } catch (err: any) {
       setError(err.message || 'Invalid email or password');
     } finally {
-      setLoading(false);
+      if (!succeeded) {
+        setLoading(false);
+      }
     }
+  }
+
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+    await submitCredentials(email, password);
   }
 
   async function handleForgot(e: React.FormEvent) {
@@ -403,18 +412,20 @@ export default function LoginPage() {
             {!branding.hideFastLogin && mode === 'login' && (
               <div className="mt-5 border-t border-slate-100 pt-4">
                 <p className="mb-2 text-[11px] font-medium text-slate-500">
-                  Demo Quick-Fill (Admin@123):
+                  1-Tap Fast Login (Admin@123):
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {DEMO_ACCOUNTS.map((acc) => (
                     <button
                       key={acc.email}
                       type="button"
+                      disabled={loading}
                       onClick={() => {
                         setEmail(acc.email);
                         setPassword('Admin@123');
+                        void submitCredentials(acc.email, 'Admin@123');
                       }}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                     >
                       {acc.label}
                     </button>
