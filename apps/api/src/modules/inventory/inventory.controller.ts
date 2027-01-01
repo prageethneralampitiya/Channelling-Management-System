@@ -272,6 +272,7 @@ export class InventoryController {
     @Query('q') q?: string,
   ) {
     const tenantId = await resolveTenantId(user, this.prisma);
+    await this.inventoryService.assertCanViewStock(tenantId, user);
     return this.inventoryService.listItems(tenantId, branchId, q);
   }
 
@@ -331,6 +332,7 @@ export class InventoryController {
     @Query('itemId') itemId?: string,
   ) {
     const tenantId = await resolveTenantId(user, this.prisma);
+    await this.inventoryService.assertCanViewStock(tenantId, user);
     return this.inventoryService.listMovements(tenantId, branchId, itemId);
   }
 

@@ -10,18 +10,9 @@ import { AuthUser } from '../../common/decorators/current-user.decorator';
 
 @Injectable()
 export class InventoryService {
-  private readonly entitlementCache = new Map<string, { data: any; expiresAt: number }>();
-  private static readonly ENTITLEMENT_TTL_MS = 60_000;
-
   constructor(private readonly prisma: PrismaService) {}
 
   async getOrCreateEntitlement(tenantId: string) {
-    const now = Date.now();
-    const cached = this.entitlementCache.get(tenantId);
-    if (cached && cached.expiresAt > now) {
-      return cached.data;
-    }
-
     const [ent, tenant] = await Promise.all([
       this.prisma.tenantFeatureEntitlement.upsert({
         where: { tenantId },
@@ -48,15 +39,10 @@ export class InventoryService {
       }),
     ]);
 
-    const result = {
+    return {
       ...ent,
       planCode: tenant?.planCode || 'SINGLE_CLINIC',
     };
-    this.entitlementCache.set(tenantId, {
-      data: result,
-      expiresAt: now + InventoryService.ENTITLEMENT_TTL_MS,
-    });
-    return result;
   }
 
   async assertInventoryEnabled(tenantId: string) {
@@ -64,6 +50,25 @@ export class InventoryService {
     if (!ent.inventoryEnabled) {
       throw new ForbiddenException(
         'Inventory module is not enabled for this clinic subscription. Contact Platform Super Admin.',
+      );
+    }
+    return ent;
+  }
+
+  async assertCanViewStock(tenantId: string, actor: AuthUser) {
+    const ent = await this.assertInventoryEnabled(tenantId);
+    const isAdminOrClinical = actor.roles.some((r) =>
+      ([
+        RoleCode.SUPER_ADMIN,
+        RoleCode.CLINIC_OWNER,
+        RoleCode.BRANCH_MANAGER,
+        RoleCode.PHARMACIST,
+        RoleCode.DOCTOR,
+      ] as RoleCode[]).includes(r),
+    );
+    if (!isAdminOrClinical && !ent.receptionStockViewEnabled) {
+      throw new ForbiddenException(
+        'Reception stock view is disabled. Clinic Owner or Super Admin must enable Reception Stock View access.',
       );
     }
     return ent;
@@ -133,15 +138,18 @@ export class InventoryService {
     let nextReceptionUpdate =
       patch.receptionStockUpdateEnabled ?? current.receptionStockUpdateEnabled;
 
-    // Business rules: Pharmacy depends on Inventory; Reception update implies view
+    // Business rules: Pharmacy depends on Inventory; disabling View disables Update; enabling Update enables View
     if (nextPharmacy && !nextInventory) {
       nextInventory = true;
     }
     if (!nextInventory) {
       nextPharmacy = false;
+      nextReceptionView = false;
       nextReceptionUpdate = false;
     }
-    if (nextReceptionUpdate && !nextReceptionView) {
+    if (patch.receptionStockViewEnabled === false) {
+      nextReceptionUpdate = false;
+    } else if (patch.receptionStockUpdateEnabled === true && !nextReceptionView) {
       nextReceptionView = true;
     }
 
@@ -180,11 +188,11 @@ export class InventoryService {
           inventoryEnabled: updated.inventoryEnabled,
           pharmacyEnabled: updated.pharmacyEnabled,
           receptionStockViewEnabled: updated.receptionStockViewEnabled,
+          receptionStockUpdateEnabled: updated.receptionStockUpdateEnabled,
         },
       },
     });
 
-    this.entitlementCache.delete(tenantId);
     return updated;
   }
 
