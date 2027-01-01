@@ -170,6 +170,7 @@ function ReceptionPortalContent() {
   const [collectingId, setCollectingId] = useState<string | null>(null);
   const [showDirectory, setShowDirectory] = useState(false);
   const [lastAppointmentId, setLastAppointmentId] = useState<string | null>(null);
+  const [lastAppointmentPaid, setLastAppointmentPaid] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<ReceiptPayload | null>(null);
   const [printingId, setPrintingId] = useState<string | null>(null);
 
@@ -739,7 +740,7 @@ function ReceptionPortalContent() {
           patientName: selectedPatient ? selectedPatient.fullName : patientName,
           patientMobile: selectedPatient ? selectedPatient.mobile : patientMobile,
           bookingSource,
-          checkInImmediately: bookingSource === 'WALK_IN',
+          checkInImmediately: markPaid,
           paymentMethod: markPaid ? paymentMethod : undefined,
           markPaid,
           discountAmount: parsedDiscount > 0 ? parsedDiscount : undefined,
@@ -747,9 +748,12 @@ function ReceptionPortalContent() {
         }),
       });
       setMessage(
-        `Registered Queue #${res.queueNumber} (${res.queueStatus} · ${markPaid ? 'PAID' : 'UNPAID — On Arrival'}) · Chit ${res.channelChitNumber}`,
+        markPaid
+          ? `Registered & Paid — Queue #${res.queueNumber} added to active clinic queue · Chit ${res.channelChitNumber}`
+          : `Booked (Unpaid) — Queue #${res.queueNumber} (will enter clinic queue when paid) · Chit ${res.channelChitNumber}`,
       );
       setLastAppointmentId(res.appointmentId);
+      setLastAppointmentPaid(markPaid);
       setPatientName('');
       setPatientMobile('');
       setDiscountAmount('');
@@ -979,9 +983,10 @@ function ReceptionPortalContent() {
         }),
       });
       setLastAppointmentId(appointmentId);
+      setLastAppointmentPaid(true);
       setMessage(
         shouldCheckIn
-          ? `Payment collected (${collectMethod}) & attendance marked for Queue #${queueNumber} — added to active clinic queue.`
+          ? `Paid (${collectMethod}) — Queue #${queueNumber} is now in the active clinic queue. You can print the Receipt now.`
           : `Payment collected (${collectMethod}) for Queue #${queueNumber}.`,
       );
       await loadQueue(selectedSessionId);
@@ -1206,15 +1211,17 @@ function ReceptionPortalContent() {
                       onClick={() => openReceipt(lastAppointmentId, 'CHANNELING_CHIT')}
                       className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1f2937]"
                     >
-                      <Printer className="h-3 w-3" /> Print 80mm Chit
+                      <Printer className="h-3 w-3" /> Print Chit
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => openReceipt(lastAppointmentId, 'PAYMENT_RECEIPT')}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#9fd3c9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1d5c53] hover:bg-[#e9f7f3]"
-                    >
-                      <Receipt className="h-3 w-3" /> Payment Receipt
-                    </button>
+                    {lastAppointmentPaid && (
+                      <button
+                        type="button"
+                        onClick={() => openReceipt(lastAppointmentId, 'PAYMENT_RECEIPT')}
+                        className="inline-flex items-center gap-1 rounded-md bg-[#2f7f73] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#25685e]"
+                      >
+                        <Receipt className="h-3 w-3" /> Print Receipt
+                      </button>
+                    )}
                   </>
                 )}
                 <button
@@ -1781,15 +1788,6 @@ function ReceptionPortalContent() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {entry.status === 'BOOKED' && isPaid && (
-                            <button
-                              type="button"
-                              onClick={() => manualCheckIn(entry.id)}
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#e9f7f3] px-2.5 text-xs font-semibold text-[#1d5c53]"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" /> Arrived
-                            </button>
-                          )}
                           {balanceDue > 0 && !isRefunded && entry.status !== 'CANCELLED' && (
                             <button
                               type="button"
@@ -1801,14 +1799,10 @@ function ReceptionPortalContent() {
                                   entry.status === 'BOOKED' || entry.status === 'SKIPPED',
                                 )
                               }
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#2f7f73] px-2.5 text-xs font-semibold text-white disabled:opacity-50"
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#2f7f73] px-3 text-xs font-semibold text-white disabled:opacity-50"
                             >
                               <Banknote className="h-3.5 w-3.5" />
-                              {entry.status === 'BOOKED' || entry.status === 'SKIPPED'
-                                ? 'Pay & Arrived'
-                                : isPartial
-                                  ? 'Collect Bal'
-                                  : 'Collect'}
+                              {isPartial ? 'Pay Bal' : 'Pay'}
                             </button>
                           )}
                           <button
@@ -1819,14 +1813,16 @@ function ReceptionPortalContent() {
                           >
                             <Printer className="h-3.5 w-3.5" /> Chit
                           </button>
-                          <button
-                            type="button"
-                            disabled={printingId === `${entry.appointment.id}:PAYMENT_RECEIPT`}
-                            onClick={() => openReceipt(entry.appointment.id, 'PAYMENT_RECEIPT')}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2.5 text-xs font-medium text-[#334155]"
-                          >
-                            <Receipt className="h-3.5 w-3.5" /> Receipt
-                          </button>
+                          {isPaid && (
+                            <button
+                              type="button"
+                              disabled={printingId === `${entry.appointment.id}:PAYMENT_RECEIPT`}
+                              onClick={() => openReceipt(entry.appointment.id, 'PAYMENT_RECEIPT')}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#9fd3c9] bg-[#eefaf7] px-2.5 text-xs font-semibold text-[#1d5c53]"
+                            >
+                              <Receipt className="h-3.5 w-3.5" /> Receipt
+                            </button>
+                          )}
                           {entry.status === 'WAITING' && (
                             <button
                               type="button"
@@ -1842,7 +1838,7 @@ function ReceptionPortalContent() {
                               <ArrowUp className="h-3.5 w-3.5" /> Priority
                             </button>
                           )}
-                          {entry.status === 'SKIPPED' && (
+                          {entry.status === 'SKIPPED' && isPaid && (
                             <button
                               type="button"
                               onClick={() =>
@@ -1981,31 +1977,42 @@ function ReceptionPortalContent() {
                             </td>
                             <td className="px-3 py-2.5">
                               <div className="flex flex-wrap items-center gap-1">
-                                {entry.status === 'BOOKED' && (
-                                  <>
-                                    {isPaid && (
-                                      <button
-                                        type="button"
-                                        onClick={() => manualCheckIn(entry.id)}
-                                        className="inline-flex items-center gap-1 rounded-md bg-[#e9f7f3] px-2 py-1 text-[11px] font-semibold text-[#1d5c53] hover:bg-[#d6f0e8]"
-                                      >
-                                        <CheckCircle2 className="h-3 w-3" /> Arrived
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        queueAction(
-                                          entry.id,
-                                          'no-show',
-                                          `Queue #${entry.queueNumber} marked NO_SHOW.`,
-                                        )
-                                      }
-                                      className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-medium text-[#475569] hover:bg-[#f8fafc]"
-                                    >
-                                      <UserX className="h-3 w-3" /> No-Show
-                                    </button>
-                                  </>
+                                {balanceDue > 0 && !isRefunded && entry.status !== 'CANCELLED' && (
+                                  <button
+                                    type="button"
+                                    disabled={collectingId === entry.appointment.id}
+                                    onClick={() =>
+                                      handleCollectPayment(
+                                        entry.appointment.id,
+                                        entry.queueNumber,
+                                        entry.status === 'BOOKED' || entry.status === 'SKIPPED',
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md bg-[#2f7f73] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#25685e] disabled:opacity-50"
+                                  >
+                                    <Banknote className="h-3 w-3" />
+                                    {isPartial ? 'Pay Bal' : 'Pay'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={printingId === `${entry.appointment.id}:CHANNELING_CHIT`}
+                                  onClick={() => openReceipt(entry.appointment.id, 'CHANNELING_CHIT')}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-medium text-[#334155] hover:bg-[#f8fafc]"
+                                  title="Print 80mm Channeling Chit"
+                                >
+                                  <Printer className="h-3 w-3" /> Chit
+                                </button>
+                                {isPaid && (
+                                  <button
+                                    type="button"
+                                    disabled={printingId === `${entry.appointment.id}:PAYMENT_RECEIPT`}
+                                    onClick={() => openReceipt(entry.appointment.id, 'PAYMENT_RECEIPT')}
+                                    className="inline-flex items-center gap-1 rounded-md border border-[#9fd3c9] bg-[#eefaf7] px-2 py-1 text-[11px] font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
+                                    title="Print 80mm Payment Receipt"
+                                  >
+                                    <Receipt className="h-3 w-3" /> Receipt
+                                  </button>
                                 )}
                                 {entry.status === 'WAITING' && (
                                   <>
@@ -2041,35 +2048,20 @@ function ReceptionPortalContent() {
                                     )}
                                   </>
                                 )}
-                                {entry.status === 'SKIPPED' && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        queueAction(
-                                          entry.id,
-                                          'recall',
-                                          `Recalled Queue #${entry.queueNumber}.`,
-                                        )
-                                      }
-                                      className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
-                                    >
-                                      <RotateCcw className="h-3 w-3" /> Recall
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        queueAction(
-                                          entry.id,
-                                          'no-show',
-                                          `Queue #${entry.queueNumber} marked NO_SHOW.`,
-                                        )
-                                      }
-                                      className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-medium text-[#475569] hover:bg-[#f8fafc]"
-                                    >
-                                      <UserX className="h-3 w-3" /> No-Show
-                                    </button>
-                                  </>
+                                {entry.status === 'SKIPPED' && isPaid && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      queueAction(
+                                        entry.id,
+                                        'recall',
+                                        `Recalled Queue #${entry.queueNumber}.`,
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                                  >
+                                    <RotateCcw className="h-3 w-3" /> Recall
+                                  </button>
                                 )}
                                 {(entry.status === 'BOOKED' || entry.status === 'WAITING') && (
                                   <button
@@ -2082,45 +2074,6 @@ function ReceptionPortalContent() {
                                     <Ban className="h-3 w-3" /> Cancel
                                   </button>
                                 )}
-                                {balanceDue > 0 && !isRefunded && entry.status !== 'CANCELLED' && (
-                                  <button
-                                    type="button"
-                                    disabled={collectingId === entry.appointment.id}
-                                    onClick={() =>
-                                      handleCollectPayment(
-                                        entry.appointment.id,
-                                        entry.queueNumber,
-                                        entry.status === 'BOOKED' || entry.status === 'SKIPPED',
-                                      )
-                                    }
-                                    className="inline-flex items-center gap-1 rounded-md bg-[#2f7f73] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#25685e] disabled:opacity-50"
-                                  >
-                                    <Banknote className="h-3 w-3" />
-                                    {entry.status === 'BOOKED' || entry.status === 'SKIPPED'
-                                      ? 'Pay & Arrived'
-                                      : isPartial
-                                        ? 'Collect Bal'
-                                        : 'Collect'}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={printingId === `${entry.appointment.id}:CHANNELING_CHIT`}
-                                  onClick={() => openReceipt(entry.appointment.id, 'CHANNELING_CHIT')}
-                                  className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-medium text-[#334155] hover:bg-[#f8fafc]"
-                                  title="Print 80mm Channeling Chit"
-                                >
-                                  <Printer className="h-3 w-3" /> Chit
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={printingId === `${entry.appointment.id}:PAYMENT_RECEIPT`}
-                                  onClick={() => openReceipt(entry.appointment.id, 'PAYMENT_RECEIPT')}
-                                  className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-medium text-[#334155] hover:bg-[#f8fafc]"
-                                  title="Print 80mm Payment Receipt"
-                                >
-                                  <Receipt className="h-3 w-3" /> Receipt
-                                </button>
                               </div>
                             </td>
                           </tr>
