@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Printer, Usb, X } from 'lucide-react';
 import { PrintTemplateConfig, mergePrintTemplate } from '@/lib/printTemplate';
+import { buildModernEscPosRasterBytes } from '@/lib/escPosRaster';
 
 export interface ReceiptPrinterConfig {
   name: string;
@@ -904,6 +905,22 @@ async function sendToEscPosBridge(
   }
 }
 
+async function buildSmartEscPosBytes(
+  receipt: ReceiptPayload,
+  copyInfo?: ReceiptCopyInfo,
+): Promise<number[]> {
+  const tpl = mergePrintTemplate(receipt.printConfig?.templateConfig);
+  if (tpl.billDesign === 'MODERN_WITH_LOGO' || tpl.billDesign === 'MODERN_NO_LOGO') {
+    try {
+      const raster = await buildModernEscPosRasterBytes(receipt, copyInfo);
+      if (raster.length > 0) return raster;
+    } catch {
+      // Fallback to text ESC/POS if canvas rendering fails
+    }
+  }
+  return buildEscPosBytes(receipt, copyInfo);
+}
+
 /**
  * Prints a thermal receipt directly with zero preview modal:
  * 1. Checks if the local ESC/POS print bridge is running (fast 600ms /health check).
@@ -922,11 +939,12 @@ export async function printReceiptDirect(
   // Step 1: Fast health check — if local ESC/POS bridge is running, use it exclusively (no Chrome dialog!)
   const health = await checkPrintBridgeHealth(bridgeUrl);
   if (health.ok) {
+    const escBytes = await buildSmartEscPosBytes(receipt, copyInfo);
     const sent = await sendToEscPosBridge(bridgeUrl, {
       printerName,
       paperWidthMm,
       connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
-      rawEscPosBase64: buildEscPosBase64(receipt, copyInfo),
+      rawEscPosBase64: encodeBytesBase64(escBytes),
       qrToken: receipt.qrToken,
       receiptNumber: receipt.receiptNumber,
       copyIndex: copyInfo?.copyIndex ?? 1,
@@ -979,13 +997,16 @@ export async function printReceiptBatchAutoCut(
   const printerName = receipt.printer?.name || `Thermal ${paperWidthMm}mm`;
 
   // Combine all copies into one ESC/POS stream where every copy ends with GS V 66 0 auto-cut
-  const combinedBytes: number[] = [];
-  for (let i = 1; i <= copies; i++) {
-    combinedBytes.push(...buildEscPosBytes(receipt, { copyIndex: i, totalCopies: copies }));
-  }
-
   const health = await checkPrintBridgeHealth(bridgeUrl);
   if (health.ok) {
+    const combinedBytes: number[] = [];
+    for (let i = 1; i <= copies; i++) {
+      const copyBytes = await buildSmartEscPosBytes(receipt, {
+        copyIndex: i,
+        totalCopies: copies,
+      });
+      combinedBytes.push(...copyBytes);
+    }
     const sent = await sendToEscPosBridge(bridgeUrl, {
       printerName,
       paperWidthMm,
@@ -1066,6 +1087,7 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
     setSendingBridge(true);
     setBridgeMsg(null);
     try {
+      const escBytes = await buildSmartEscPosBytes(receipt);
       const res = await fetch(`${bridgeUrl}/print`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1073,7 +1095,7 @@ export function ThermalReceiptModal({ receipt, onClose }: Props) {
           printerName: receipt.printer?.name || `Thermal ${paperWidthMm}mm`,
           paperWidthMm,
           connectionType: receipt.printer?.connectionType || 'USB_ESC_POS',
-          rawEscPosBase64: buildEscPosBase64(receipt),
+          rawEscPosBase64: encodeBytesBase64(escBytes),
           qrToken: receipt.qrToken,
           receiptNumber: receipt.receiptNumber,
         }),
