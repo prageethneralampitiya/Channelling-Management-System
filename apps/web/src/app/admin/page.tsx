@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Megaphone,
   Menu,
   Package,
   Pill,
@@ -40,6 +41,7 @@ import { DailyClosingTab } from '@/components/admin/DailyClosingTab';
 import { SettingsAuditTab } from '@/components/admin/SettingsAuditTab';
 import { InventoryTab } from '@/components/admin/InventoryTab';
 import { PharmacyTab } from '@/components/admin/PharmacyTab';
+import { AnnouncementsTab } from '@/components/admin/AnnouncementsTab';
 
 type TabId =
   | 'overview'
@@ -52,6 +54,7 @@ type TabId =
   | 'finances'
   | 'settlements'
   | 'closing'
+  | 'announcements'
   | 'settings'
   | 'audit';
 
@@ -102,6 +105,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Daily Closing',
     icon: Lock,
     roles: ['SUPER_ADMIN', 'CLINIC_OWNER', 'RECEPTIONIST'],
+  },
+  {
+    id: 'announcements',
+    label: 'Announcements (SMS)',
+    icon: Megaphone,
+    roles: ['SUPER_ADMIN', 'CLINIC_OWNER'],
   },
   {
     id: 'settings',
@@ -553,6 +562,11 @@ function AdminPortalContent() {
           {visitedTabs.has('closing') && (
             <div className={activeTab === 'closing' ? '' : 'hidden'}>
               <DailyClosingTab tenantKey={tenantKey} />
+            </div>
+          )}
+          {visitedTabs.has('announcements') && (
+            <div className={activeTab === 'announcements' ? '' : 'hidden'}>
+              <AnnouncementsTab tenantKey={tenantKey} />
             </div>
           )}
           {visitedTabs.has('settings') && (
