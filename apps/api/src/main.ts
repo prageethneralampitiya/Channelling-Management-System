@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { json, urlencoded } from 'express';
 import * as classValidator from 'class-validator';
 import * as classTransformer from 'class-transformer';
 import { AppModule } from './app.module';
@@ -9,6 +10,8 @@ import { requestContextMiddleware } from './common/utils/request-context';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.use(json({ limit: '5mb' }));
+  app.use(urlencoded({ extended: true, limit: '5mb' }));
   app.getHttpAdapter().getInstance().disable('x-powered-by');
   app.use(securityHeadersMiddleware);
   app.use(requestContextMiddleware);

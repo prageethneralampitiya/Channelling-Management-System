@@ -14,6 +14,7 @@ import {
   Megaphone,
   Menu,
   Package,
+  Palette,
   Pill,
   Settings,
   Stethoscope,
@@ -42,6 +43,7 @@ import { SettingsAuditTab } from '@/components/admin/SettingsAuditTab';
 import { InventoryTab } from '@/components/admin/InventoryTab';
 import { PharmacyTab } from '@/components/admin/PharmacyTab';
 import { AnnouncementsTab } from '@/components/admin/AnnouncementsTab';
+import { CustomizeWebsiteTab } from '@/components/admin/CustomizeWebsiteTab';
 
 type TabId =
   | 'overview'
@@ -55,6 +57,7 @@ type TabId =
   | 'settlements'
   | 'closing'
   | 'announcements'
+  | 'website'
   | 'settings'
   | 'audit';
 
@@ -111,6 +114,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Announcements (SMS)',
     icon: Megaphone,
     roles: ['SUPER_ADMIN', 'CLINIC_OWNER'],
+  },
+  {
+    id: 'website',
+    label: 'Customize Website',
+    icon: Palette,
+    roles: ['SUPER_ADMIN'],
   },
   {
     id: 'settings',
@@ -567,6 +576,11 @@ function AdminPortalContent() {
           {visitedTabs.has('announcements') && (
             <div className={activeTab === 'announcements' ? '' : 'hidden'}>
               <AnnouncementsTab tenantKey={tenantKey} />
+            </div>
+          )}
+          {isSuperAdmin && visitedTabs.has('website') && (
+            <div className={activeTab === 'website' ? '' : 'hidden'}>
+              <CustomizeWebsiteTab tenantKey={tenantKey} />
             </div>
           )}
           {visitedTabs.has('settings') && (

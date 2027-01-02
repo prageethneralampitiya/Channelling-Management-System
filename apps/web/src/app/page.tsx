@@ -5,6 +5,45 @@ import Link from 'next/link';
 import QRCode from 'qrcode';
 import { Printer } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import type { LandingPageConfig } from '@/components/admin/CustomizeWebsiteTab';
+
+const DEFAULT_LANDING: LandingPageConfig = {
+  heroTitle: 'Gentle care starts with an easy booking',
+  heroSubtitle:
+    'Choose your day, pick your doctor and get your queue number. Wait comfortably, knowing your place.',
+  doctorsCount: 10,
+  doctorsLabel: 'Doctors',
+  patientsCount: 500,
+  patientsLabel: 'Patients',
+  doctorsHeading: 'Doctors you can channel',
+  doctorsSubheading: 'See who consults at our center, then book your session.',
+  doctorProfiles: [],
+  stepsHeading: 'Three calm steps',
+  steps: [
+    {
+      title: 'Pick a session',
+      description: 'Choose a day, then your doctor. The fee is shown before you book.',
+    },
+    {
+      title: 'Add patient details',
+      description: 'Only a name and mobile number are needed. Age is optional.',
+    },
+    {
+      title: 'Get your queue number',
+      description: 'Keep it with you and track your booking any time.',
+    },
+  ],
+  trackHeading: 'Already booked?',
+  trackSubheading: 'Check your booking before you leave home.',
+  visitHeading: 'Visit us',
+  clinicAddress: 'Near Bus Stand, Kalawana',
+  clinicPhone: '045 22 55 005',
+  clinicHours: 'Open daily · 8:00 AM – 9:00 PM',
+  clinicEmail: 'info@sethsaclinic.lk',
+  footerTagline: 'Calm care and easy doctor booking.',
+  designerName: 'PRINT X ADS . LK',
+  designerUrl: 'https://www.printxads.lk',
+};
 
 interface PublicSession {
   id: string;
@@ -124,9 +163,10 @@ function padQueue(n: number | null | undefined): string {
 }
 
 export default function PatientBookingHome() {
-  // Dynamic clinic branding
+  // Dynamic clinic branding & landing customization
   const [siteName, setSiteName] = useState('Sethsa Channeling Center');
   const [siteLogo, setSiteLogo] = useState('');
+  const [landing, setLanding] = useState<LandingPageConfig>(DEFAULT_LANDING);
 
   // Live sessions
   const [sessions, setSessions] = useState<PublicSession[]>([]);
@@ -197,6 +237,10 @@ export default function PatientBookingHome() {
         if (b?.siteName?.trim()) setSiteName(b.siteName.trim());
         if (b?.faviconDataUrl?.trim()) setSiteLogo(b.faviconDataUrl.trim());
       }
+      const cachedLanding = window.localStorage.getItem('cms_landing_config_v1');
+      if (cachedLanding) {
+        setLanding({ ...DEFAULT_LANDING, ...JSON.parse(cachedLanding) });
+      }
     } catch {
       // ignore
     }
@@ -204,6 +248,18 @@ export default function PatientBookingHome() {
       .then((b) => {
         if (b?.siteName?.trim()) setSiteName(b.siteName.trim());
         if (b?.faviconDataUrl?.trim()) setSiteLogo(b.faviconDataUrl.trim());
+      })
+      .catch(() => {});
+    apiFetch<LandingPageConfig>('/branding/landing/public')
+      .then((cfg) => {
+        if (cfg) {
+          setLanding({ ...DEFAULT_LANDING, ...cfg });
+          try {
+            window.localStorage.setItem('cms_landing_config_v1', JSON.stringify(cfg));
+          } catch {
+            // ignore
+          }
+        }
       })
       .catch(() => {});
   }, []);
@@ -290,10 +346,44 @@ export default function PatientBookingHome() {
     return Array.from(map.values());
   }, [activeSessions]);
 
-  const primaryBranch = activeSessions[0]?.branch;
-  const clinicAddress = primaryBranch?.address || 'Near Bus Stand, Kalawana';
-  const clinicPhone = primaryBranch?.phone || '045 22 55 005';
-  const clinicEmail = 'info@sethsaclinic.lk';
+  const clinicAddress = landing.clinicAddress || activeSessions[0]?.branch?.address || 'Near Bus Stand, Kalawana';
+  const clinicPhone = landing.clinicPhone || activeSessions[0]?.branch?.phone || '045 22 55 005';
+  const clinicHours = landing.clinicHours || 'Open daily · 8:00 AM – 9:00 PM';
+  const clinicEmail = landing.clinicEmail || 'info@sethsaclinic.lk';
+
+  // Merge Super Admin customized doctor cards (photos & bios) with live scheduled doctors
+  const displayDoctors = useMemo(() => {
+    const visibleCustom = (landing.doctorProfiles || []).filter(
+      (d) => !d.hidden && d.name?.trim(),
+    );
+    if (visibleCustom.length > 0) {
+      return visibleCustom.map((d, idx) => {
+        const matchedLive = doctorsDirectory.find(
+          (live) =>
+            (d.doctorId && live.id === d.doctorId) ||
+            live.fullName.toLowerCase() === d.name.trim().toLowerCase(),
+        );
+        return {
+          key: d.doctorId || `custom-${idx}`,
+          fullName: d.name.trim(),
+          specialty: d.specialty?.trim() || matchedLive?.specialty || 'Consultant Physician',
+          bio:
+            d.bio?.trim() ||
+            (matchedLive ? `Sessions: ${matchedLive.sessionDays.slice(0, 3).join(', ')}` : ''),
+          photoDataUrl: d.photoDataUrl || '',
+          firstSession: matchedLive?.firstSession || null,
+        };
+      });
+    }
+    return doctorsDirectory.map((d) => ({
+      key: d.id,
+      fullName: d.fullName,
+      specialty: d.specialty,
+      bio: `Sessions: ${d.sessionDays.slice(0, 3).join(', ')}`,
+      photoDataUrl: '',
+      firstSession: d.firstSession,
+    }));
+  }, [landing.doctorProfiles, doctorsDirectory]);
 
   async function handleSendOtp() {
     if (!selectedSession) {
@@ -462,8 +552,8 @@ export default function PatientBookingHome() {
     });
   }
 
-  const doctorCount = Math.round(Math.max(10, doctorsDirectory.length) * statsProgress);
-  const patientCount = Math.round(500 * statsProgress);
+  const doctorCount = Math.round((landing.doctorsCount || 10) * statsProgress);
+  const patientCount = Math.round((landing.patientsCount || 500) * statsProgress);
   const currentYear = new Date().getFullYear();
 
   return (
@@ -635,11 +725,10 @@ export default function PatientBookingHome() {
                   lineHeight: 1.12,
                 }}
               >
-                Gentle care starts with an easy booking
+                {landing.heroTitle}
               </h1>
               <p style={{ margin: 0, fontSize: 18, color: '#3d5a56', maxWidth: 440 }}>
-                Choose your day, pick your doctor and get your queue number. Wait comfortably,
-                knowing your place.
+                {landing.heroSubtitle}
               </p>
               <svg
                 className="hero-art"
@@ -1150,7 +1239,7 @@ export default function PatientBookingHome() {
               >
                 {doctorCount}+
               </div>
-              <div style={{ fontSize: 17 }}>Doctors</div>
+              <div style={{ fontSize: 17 }}>{landing.doctorsLabel}</div>
             </div>
             <div>
               <div
@@ -1165,7 +1254,7 @@ export default function PatientBookingHome() {
               >
                 {patientCount}+
               </div>
-              <div style={{ fontSize: 17 }}>Patients</div>
+              <div style={{ fontSize: 17 }}>{landing.patientsLabel}</div>
             </div>
           </div>
         </section>
@@ -1191,11 +1280,9 @@ export default function PatientBookingHome() {
                 fontSize: 34,
               }}
             >
-              Doctors you can channel
+              {landing.doctorsHeading}
             </h2>
-            <p style={{ margin: 0, color: '#47625e' }}>
-              See who consults at our center, then book your session.
-            </p>
+            <p style={{ margin: 0, color: '#47625e' }}>{landing.doctorsSubheading}</p>
           </div>
 
           <div
@@ -1206,10 +1293,10 @@ export default function PatientBookingHome() {
               gap: 20,
             }}
           >
-            {doctorsDirectory.length > 0 ? (
-              doctorsDirectory.map((doc) => (
+            {displayDoctors.length > 0 ? (
+              displayDoctors.map((doc) => (
                 <div
-                  key={doc.id}
+                  key={doc.key}
                   className="doc-card"
                   style={{
                     background: '#ffffff',
@@ -1232,31 +1319,42 @@ export default function PatientBookingHome() {
                       alignItems: 'center',
                       justifyContent: 'center',
                       marginBottom: 10,
+                      overflow: 'hidden',
                       fontFamily: 'Outfit, sans-serif',
                       fontSize: 36,
                       fontWeight: 600,
                     }}
                   >
-                    {doc.fullName
-                      .replace(/^Dr\.?\s*/i, '')
-                      .split(/\s+/)
-                      .slice(0, 2)
-                      .map((p) => p[0])
-                      .join('')
-                      .toUpperCase() || 'DR'}
+                    {doc.photoDataUrl ? (
+                      <img
+                        src={doc.photoDataUrl}
+                        alt={doc.fullName}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    ) : (
+                      doc.fullName
+                        .replace(/^Dr\.?\s*/i, '')
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map((p) => p[0])
+                        .join('')
+                        .toUpperCase() || 'DR'
+                    )}
                   </div>
                   <h3 style={{ margin: 0, fontSize: 19 }}>{doc.fullName}</h3>
                   <div style={{ color: '#47625e' }}>{doc.specialty}</div>
-                  <p style={{ margin: '6px 0 0', fontSize: 14, color: '#47625e' }}>
-                    Sessions: {doc.sessionDays.slice(0, 3).join(', ')}
-                  </p>
+                  {doc.bio && (
+                    <p style={{ margin: '6px 0 0', fontSize: 14, color: '#47625e' }}>{doc.bio}</p>
+                  )}
                   <a
                     href="#book"
                     onClick={() => {
-                      setSelectedDayIso(getSessionIsoDate(doc.firstSession));
-                      setSelectedSession(doc.firstSession);
-                      setConfirmation(null);
-                      setMessage('');
+                      if (doc.firstSession) {
+                        setSelectedDayIso(getSessionIsoDate(doc.firstSession));
+                        setSelectedSession(doc.firstSession);
+                        setConfirmation(null);
+                        setMessage('');
+                      }
                     }}
                     style={{ padding: '10px 0', fontWeight: 700 }}
                   >
@@ -1325,7 +1423,7 @@ export default function PatientBookingHome() {
               fontSize: 34,
             }}
           >
-            Three calm steps
+            {landing.stepsHeading}
           </h2>
           <div
             style={{
@@ -1334,33 +1432,15 @@ export default function PatientBookingHome() {
               gap: 20,
             }}
           >
-            <div style={{ background: '#ffffff', borderRadius: 22, padding: 26 }}>
-              <div style={{ fontFamily: 'Outfit, sans-serif', fontSize: 30, color: '#0f766e' }}>
-                1
+            {landing.steps.map((step, idx) => (
+              <div key={idx} style={{ background: '#ffffff', borderRadius: 22, padding: 26 }}>
+                <div style={{ fontFamily: 'Outfit, sans-serif', fontSize: 30, color: '#0f766e' }}>
+                  {idx + 1}
+                </div>
+                <h3 style={{ margin: '8px 0 6px', fontSize: 19 }}>{step.title}</h3>
+                <p style={{ margin: 0, color: '#47625e' }}>{step.description}</p>
               </div>
-              <h3 style={{ margin: '8px 0 6px', fontSize: 19 }}>Pick a session</h3>
-              <p style={{ margin: 0, color: '#47625e' }}>
-                Choose a day, then your doctor. The fee is shown before you book.
-              </p>
-            </div>
-            <div style={{ background: '#ffffff', borderRadius: 22, padding: 26 }}>
-              <div style={{ fontFamily: 'Outfit, sans-serif', fontSize: 30, color: '#0f766e' }}>
-                2
-              </div>
-              <h3 style={{ margin: '8px 0 6px', fontSize: 19 }}>Add patient details</h3>
-              <p style={{ margin: 0, color: '#47625e' }}>
-                Only a name and mobile number are needed. Age is optional.
-              </p>
-            </div>
-            <div style={{ background: '#ffffff', borderRadius: 22, padding: 26 }}>
-              <div style={{ fontFamily: 'Outfit, sans-serif', fontSize: 30, color: '#0f766e' }}>
-                3
-              </div>
-              <h3 style={{ margin: '8px 0 6px', fontSize: 19 }}>Get your queue number</h3>
-              <p style={{ margin: 0, color: '#47625e' }}>
-                Keep it with you and track your booking any time.
-              </p>
-            </div>
+            ))}
           </div>
         </section>
 
@@ -1545,11 +1625,11 @@ export default function PatientBookingHome() {
                 fontSize: 26,
               }}
             >
-              Visit us
+              {landing.visitHeading}
             </h2>
             <div>{clinicAddress}</div>
             <div>{clinicPhone}</div>
-            <div>Open daily · 8:00 AM – 9:00 PM</div>
+            <div>{clinicHours}</div>
           </div>
         </section>
 
@@ -1576,7 +1656,7 @@ export default function PatientBookingHome() {
               >
                 {siteName}
               </div>
-              <div>Calm care and easy doctor booking.</div>
+              <div>{landing.footerTagline}</div>
             </div>
 
             <div
@@ -1637,7 +1717,7 @@ export default function PatientBookingHome() {
               <br />
               &nbsp;&nbsp;
               <a
-                href="https://www.printxads.lk"
+                href={landing.designerUrl || 'https://www.printxads.lk'}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{
@@ -1647,7 +1727,7 @@ export default function PatientBookingHome() {
                   padding: '10px 0',
                 }}
               >
-                PRINT X ADS . LK
+                {landing.designerName || 'PRINT X ADS . LK'}
               </a>
             </div>
 

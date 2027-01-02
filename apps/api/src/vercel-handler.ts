@@ -21,6 +21,8 @@ async function getExpressApp(): Promise<Express> {
   initPromise = (async () => {
     const expressApp = express();
     expressApp.disable('x-powered-by');
+    expressApp.use((express as any).json({ limit: '5mb' }));
+    expressApp.use((express as any).urlencoded({ extended: true, limit: '5mb' }));
 
     const app = await NestFactory.create(AppModule, new ExpressAdapter(expressApp));
     app.use(securityHeadersMiddleware);
