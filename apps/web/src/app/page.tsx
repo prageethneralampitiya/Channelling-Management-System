@@ -219,7 +219,7 @@ export default function PatientBookingHome() {
 
   async function fetchSessions() {
     try {
-      const data = await apiFetch<PublicSession[]>('/schedules/public');
+      const data = await apiFetch<PublicSession[]>('/sessions/public');
       setSessions(Array.isArray(data) ? data : []);
     } catch {
       setSessions([]);
