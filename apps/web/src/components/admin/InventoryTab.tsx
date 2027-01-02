@@ -225,7 +225,16 @@ export function InventoryTab({ user, tenantKey }: Props) {
       const qty = Number(item.usableQty ?? 0);
       const reorder = Number(item.reorderLevel ?? 0);
       const perBox = Number(item.unitsPerPack ?? 0);
-      const perCard = Number(item.unitsPerCard ?? 0);
+      const rawPerCard = Number(item.unitsPerCard ?? 0);
+      const unitLower = String(item.baseUnit || 'tablets').toLowerCase();
+      const isTabletOrCap = unitLower.includes('tablet') || unitLower.includes('capsule');
+      // Default to 10 tablets/capsules per card (blister strip) if not explicitly configured yet
+      const perCard =
+        rawPerCard > 1
+          ? rawPerCard
+          : isTabletOrCap && (perBox === 0 || perBox > 10)
+            ? 10
+            : 0;
       const liveExpiries = batches
         .filter((b) => b.availableQty > 0 && b.expiryDate)
         .map((b) => getBatchExpIso(b))
