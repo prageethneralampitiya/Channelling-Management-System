@@ -41,7 +41,7 @@ export class RolesGuard implements CanActivate {
       }
     }
 
-    if (hasPermCheck) {
+    if (hasPermCheck && !user.roles.includes(RoleCode.CLINIC_OWNER)) {
       const userPerms = user.permissions || [];
       const hasAllPerms = requiredPermissions!.every((perm) => userPerms.includes(perm));
       if (!hasAllPerms) {
