@@ -3,15 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import QRCode from 'qrcode';
-import {
-  Calendar,
-  Clock,
-  Printer,
-  Search,
-  Stethoscope,
-  UserCheck,
-  AlertCircle,
-} from 'lucide-react';
+import { AlertCircle, Printer } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
 interface PublicSession {
@@ -59,21 +51,15 @@ interface LookupResult {
   patientName: string;
   doctorFee: number;
   clinicServiceFee: number;
-  discountAmount: number;
   totalPayable: number;
-  paidAmount?: number;
-  balanceDue?: number;
-  onlinePaymentPolicy?: string;
-  pendingGatewayRef?: string | null;
-  pendingOnlineAmount?: number;
+  paidAmount: number;
+  balanceDue: number;
+  onlinePaymentPolicy?: 'PAY_AT_RECEPTION' | 'DEPOSIT' | 'FULL_PAYMENT';
+  requiresOnlinePayment?: boolean;
+  requiredOnlineAmount?: number;
+  gatewayRef?: string | null;
   paymentStatus: string;
 }
-
-const POLICY_BADGE: Record<string, { label: string; className: string }> = {
-  PAY_AT_RECEPTION: { label: 'Pay at Reception', className: 'bg-slate-100 text-slate-600' },
-  DEPOSIT: { label: 'Online Deposit', className: 'bg-indigo-100 text-indigo-800' },
-  FULL_PAYMENT: { label: 'Online Full Payment', className: 'bg-teal-100 text-teal-800' },
-};
 
 function escapeHtml(value: string): string {
   return String(value ?? '')
@@ -84,7 +70,7 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function QrSvg({ token, size = 148 }: { token: string; size?: number }) {
+function QrSvg({ token, size = 156 }: { token: string; size?: number }) {
   const [svg, setSvg] = useState('');
 
   useEffect(() => {
@@ -94,61 +80,116 @@ function QrSvg({ token, size = 148 }: { token: string; size?: number }) {
       .catch(() => setSvg(''));
   }, [token, size]);
 
-  if (!svg) {
-    return (
-      <div
-        className="flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-[11px] text-slate-400"
-        style={{ width: size, height: size }}
-      >
-        Generating QR...
-      </div>
-    );
-  }
-
+  if (!svg) return null;
   return (
     <div
-      className="inline-block rounded-lg border border-slate-200 bg-white p-1"
+      className="mx-auto inline-block rounded-xl bg-white p-1.5"
+      style={{ width: size + 12, height: size + 12 }}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );
 }
 
-export default function PatientBookingPortal() {
+function toLocalIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getSessionIsoDate(s: PublicSession): string {
+  if (typeof s.sessionDate === 'string' && s.sessionDate.length >= 10) {
+    return s.sessionDate.slice(0, 10);
+  }
+  return new Date(s.sessionDate).toISOString().slice(0, 10);
+}
+
+function formatTimeShort(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function formatDayShort(isoDate: string): string {
+  const d = new Date(`${isoDate}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+function padQueue(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '--';
+  return String(n).padStart(2, '0');
+}
+
+export default function PatientBookingHome() {
+  // Desktop top-level tab ('book' | 'track') & Mobile 4-screen flow ('home' | 'form' | 'pass' | 'track')
   const [activeTab, setActiveTab] = useState<'book' | 'track'>('book');
-  const [siteName, setSiteName] = useState('Clinic Channeling Portal');
+  const [mobileScreen, setMobileScreen] = useState<'home' | 'form' | 'pass' | 'track'>('home');
+
+  // Dynamic clinic branding (Site Name & Logo)
+  const [siteName, setSiteName] = useState('Sethsa Channeling Center');
   const [siteLogo, setSiteLogo] = useState('');
+
+  // Live sessions
   const [sessions, setSessions] = useState<PublicSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [branchFilter, setBranchFilter] = useState('ALL');
-  const [dateFilter, setDateFilter] = useState('ALL');
+  const [selectedDayIso, setSelectedDayIso] = useState<string>(() => toLocalIsoDate(new Date()));
   const [selectedSession, setSelectedSession] = useState<PublicSession | null>(null);
+
+  // Patient booking form + 2-step OTP
   const [patientName, setPatientName] = useState('');
   const [patientMobile, setPatientMobile] = useState('');
+  const [patientAge, setPatientAge] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
   const [otpToken, setOtpToken] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSentTo, setOtpSentTo] = useState('');
   const [otpDemoCode, setOtpDemoCode] = useState('');
-  const [sendingOtp, setSendingOtp] = useState(false);
   const [otpCooldown, setOtpCooldown] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<any>(null);
+  const [error, setError] = useState('');
+
+  // Online sandbox payment
   const [cardLast4, setCardLast4] = useState('4242');
   const [payingOnline, setPayingOnline] = useState(false);
   const [payError, setPayError] = useState('');
 
-  // Track booking state
+  // Live tracking
   const [trackQuery, setTrackQuery] = useState('');
+  const [trackResult, setTrackResult] = useState<LookupResult | null>(null);
   const [tracking, setTracking] = useState(false);
   const [trackError, setTrackError] = useState('');
-  const [trackResult, setTrackResult] = useState<LookupResult | null>(null);
 
-  function fetchSessions() {
-    return apiFetch<PublicSession[]>('/sessions/public')
-      .then(setSessions)
-      .catch(() => setSessions([]))
-      .finally(() => setLoading(false));
+  const next6Days = useMemo(() => {
+    const base = new Date();
+    base.setHours(0, 0, 0, 0);
+    return Array.from({ length: 6 }, (_, i) => {
+      const d = new Date(base);
+      d.setDate(base.getDate() + i);
+      const iso = toLocalIsoDate(d);
+      const weekday = d.toLocaleDateString('en-US', { weekday: 'short' });
+      const dayNum = d.getDate();
+      return {
+        iso,
+        dayNum,
+        top: i === 0 ? 'Today' : weekday,
+        desktopLabel: i === 0 ? `Today, ${dayNum}` : `${weekday} ${dayNum}`,
+        isToday: i === 0,
+      };
+    });
+  }, []);
+
+  async function fetchSessions() {
+    try {
+      const data = await apiFetch<PublicSession[]>('/sessions/public');
+      setSessions(data);
+    } catch {
+      setSessions([]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -171,7 +212,7 @@ export default function PatientBookingPortal() {
       .catch(() => {});
   }, []);
 
-  // Reset OTP when user switches doctor session
+  // Reset OTP when switching session
   useEffect(() => {
     setOtpToken('');
     setOtpCode('');
@@ -180,63 +221,28 @@ export default function PatientBookingPortal() {
     setError('');
   }, [selectedSession?.id]);
 
-  // Resend OTP cooldown timer
+  // Resend OTP cooldown
   useEffect(() => {
     if (otpCooldown <= 0) return;
     const t = window.setTimeout(() => setOtpCooldown((s) => Math.max(0, s - 1)), 1000);
     return () => window.clearTimeout(t);
   }, [otpCooldown]);
 
-  const branches = useMemo(() => {
-    const map = new Map<string, { id: string; name: string }>();
-    sessions.forEach((s) => map.set(s.branch.id, s.branch));
-    return Array.from(map.values());
-  }, [sessions]);
-
-  const availableDates = useMemo(() => {
-    const nowMs = Date.now();
-    const map = new Map<string, { iso: string; label: string; count: number }>();
-    const todayIso = new Date().toISOString().slice(0, 10);
-    for (const s of sessions) {
-      if (s.sessionEndTime) {
-        const cutoffMs = new Date(s.sessionEndTime).getTime() + 20 * 60 * 1000;
-        if (!Number.isNaN(cutoffMs) && nowMs > cutoffMs) continue;
-      }
-      const iso =
-        typeof s.sessionDate === 'string'
-          ? s.sessionDate.slice(0, 10)
-          : new Date(s.sessionDate).toISOString().slice(0, 10);
-      const existing = map.get(iso);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        const d = new Date(`${iso}T12:00:00`);
-        const label =
-          iso === todayIso
-            ? `Today (${d.getDate()})`
-            : d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
-        map.set(iso, { iso, label, count: 1 });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.iso.localeCompare(b.iso));
-  }, [sessions]);
-
-  const filteredSessions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const activeSessions = useMemo(() => {
     const nowMs = Date.now();
     return sessions.filter((s) => {
       if (s.sessionEndTime) {
         const cutoffMs = new Date(s.sessionEndTime).getTime() + 20 * 60 * 1000;
         if (!Number.isNaN(cutoffMs) && nowMs > cutoffMs) return false;
       }
-      if (branchFilter !== 'ALL' && s.branch.id !== branchFilter) return false;
-      if (dateFilter !== 'ALL') {
-        const iso =
-          typeof s.sessionDate === 'string'
-            ? s.sessionDate.slice(0, 10)
-            : new Date(s.sessionDate).toISOString().slice(0, 10);
-        if (iso !== dateFilter) return false;
-      }
+      return true;
+    });
+  }, [sessions]);
+
+  const filteredSessions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return activeSessions.filter((s) => {
+      if (getSessionIsoDate(s) !== selectedDayIso) return false;
       if (!q) return true;
       const specialties = s.doctor.specialties.map((sp) => sp.specialty.name).join(' ').toLowerCase();
       return (
@@ -245,12 +251,15 @@ export default function PatientBookingPortal() {
         s.label.toLowerCase().includes(q)
       );
     });
-  }, [sessions, searchQuery, branchFilter, dateFilter]);
+  }, [activeSessions, selectedDayIso, searchQuery]);
 
   async function handleSendOtp() {
-    if (!selectedSession) return;
+    if (!selectedSession) {
+      setError('Please select a doctor session first.');
+      return;
+    }
     if (!patientName.trim()) {
-      setError('Please enter your full name first.');
+      setError('Please enter patient name.');
       return;
     }
     if (!patientMobile.trim() || patientMobile.replace(/\D/g, '').length < 9) {
@@ -287,7 +296,10 @@ export default function PatientBookingPortal() {
 
   async function handleBook(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedSession) return;
+    if (!selectedSession) {
+      setError('Please select a doctor session first.');
+      return;
+    }
     if (!otpToken) {
       await handleSendOtp();
       return;
@@ -309,75 +321,60 @@ export default function PatientBookingPortal() {
           otpCode: otpCode.trim(),
         }),
       });
-      setConfirmation(res);
+      const confirmedPayload = {
+        ...res,
+        doctorName: selectedSession.doctor.fullName,
+        sessionLabel: selectedSession.label,
+        sessionDate: selectedSession.sessionDate,
+        expectedStartTime: selectedSession.expectedStartTime,
+        patientName: patientName.trim(),
+      };
+      setConfirmation(confirmedPayload);
+      setMobileScreen('pass');
       setPatientName('');
       setPatientMobile('');
+      setPatientAge('');
       setOtpToken('');
       setOtpCode('');
       setOtpSentTo('');
       setOtpDemoCode('');
-      await fetchSessions();
+      fetchSessions();
     } catch (err: any) {
-      setError(err.message || 'Booking failed');
+      setError(err.message || 'Could not complete booking');
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function lookupBooking(rawQuery: string) {
-    const q = rawQuery.trim();
-    if (!q) return;
-    setTracking(true);
-    setTrackError('');
-    setTrackResult(null);
-    try {
-      const res = await apiFetch<LookupResult>(
-        `/appointments/public/lookup?query=${encodeURIComponent(q)}`,
-      );
-      setTrackResult(res);
-    } catch (err: any) {
-      setTrackError(err.message || 'Could not find booking');
-    } finally {
-      setTracking(false);
-    }
-  }
-
-  async function handleTrack(e: React.FormEvent) {
-    e.preventDefault();
-    await lookupBooking(trackQuery);
-  }
-
   async function handleOnlinePay(
     appointmentId: string,
-    gatewayRef: string | null | undefined,
-    source: 'confirm' | 'track',
+    gatewayRef: string,
+    target: 'confirm' | 'track',
   ) {
     setPayingOnline(true);
     setPayError('');
     try {
-      const res = await apiFetch('/payments/online/confirm', {
+      const res = await apiFetch('/payments/public/online-pay', {
         method: 'POST',
         body: JSON.stringify({
           appointmentId,
-          gatewayRef: gatewayRef || undefined,
+          gatewayRef,
           cardLast4: cardLast4.replace(/\D/g, '').slice(-4) || '4242',
         }),
       });
-      if (source === 'confirm') {
-        setConfirmation((prev: any) =>
-          prev
-            ? {
-                ...prev,
-                requiresOnlinePayment: false,
-                appointmentStatus: res.appointmentStatus,
-                paymentStatus: res.paymentStatus,
-                paidAmount: res.totalPaid,
-                balanceDue: res.balanceDue,
-              }
-            : prev,
-        );
-      } else {
-        await lookupBooking(trackQuery);
+      if (target === 'confirm' && confirmation) {
+        setConfirmation({
+          ...confirmation,
+          bookingStatus: res.bookingStatus,
+          paymentStatus: res.paymentStatus,
+          paidAmount: res.paidAmount,
+          balanceDue: res.balanceDue,
+          requiresOnlinePayment: false,
+          requiredOnlineAmount: 0,
+        });
+      }
+      if (target === 'track' && trackQuery.trim()) {
+        await lookupBooking(trackQuery.trim());
       }
     } catch (err: any) {
       setPayError(err.message || 'Online payment failed');
@@ -386,28 +383,48 @@ export default function PatientBookingPortal() {
     }
   }
 
+  async function lookupBooking(queryText: string) {
+    const q = queryText.trim();
+    if (!q) return;
+    setTracking(true);
+    setTrackError('');
+    try {
+      const data = await apiFetch<LookupResult>(
+        `/appointments/public/lookup?query=${encodeURIComponent(q)}`,
+      );
+      setTrackResult(data);
+    } catch (err: any) {
+      setTrackResult(null);
+      setTrackError(err.message || 'Booking not found. Check your QR token or Chit number.');
+    } finally {
+      setTracking(false);
+    }
+  }
+
+  function handleTrack(e: React.FormEvent) {
+    e.preventDefault();
+    lookupBooking(trackQuery);
+  }
+
   function printPass(pass: {
     qrToken: string;
-    channelChitNumber: string;
     queueNumber: number | null;
+    channelChitNumber: string;
     doctorName: string;
     patientName: string;
     totalPayable: number;
-    doctorFee: number;
-    clinicServiceFee: number;
   }) {
-    QRCode.toString(pass.qrToken, { type: 'svg', width: 180, margin: 1 }).then((svg) => {
-      const win = window.open('', '_blank', 'width=380,height=600');
+    QRCode.toString(pass.qrToken, { type: 'svg', width: 150, margin: 1 }).then((svg) => {
+      const win = window.open('', '_blank', 'width=420,height=640');
       if (!win) return;
       win.document.write(`<!DOCTYPE html>
 <html>
 <head>
-  <meta charset="utf-8" />
-  <title>Arrival Pass ${escapeHtml(pass.channelChitNumber)}</title>
+  <title>Arrival Pass - ${escapeHtml(pass.channelChitNumber)}</title>
   <style>
-    body { font-family: Arial, sans-serif; padding: 20px; text-align: center; color: #0f172a; }
-    .card { border: 2px dashed #0f766e; border-radius: 12px; padding: 20px; max-width: 320px; margin: 0 auto; }
-    .q { font-size: 48px; font-weight: 800; color: #0f766e; margin: 8px 0; }
+    body { font-family: system-ui, sans-serif; padding: 24px; text-align: center; color: #0f172a; }
+    .card { border: 2px dashed #0f766e; border-radius: 16px; padding: 20px; max-width: 320px; margin: 0 auto; }
+    .q { font-size: 56px; font-weight: 800; color: #0f766e; margin: 8px 0; line-height: 1; }
     .meta { font-size: 13px; margin: 4px 0; }
     .token { font-family: monospace; font-weight: 700; font-size: 14px; margin-top: 6px; }
     .qr { margin: 14px auto; display: flex; justify-content: center; }
@@ -415,16 +432,16 @@ export default function PatientBookingPortal() {
 </head>
 <body>
   <div class="card">
-    <h2 style="margin:0;">Lanka Care Medical Centre</h2>
+    <h2 style="margin:0;">${escapeHtml(siteName)}</h2>
     <p class="meta">Online Booking Arrival Pass</p>
-    <div class="q">#${pass.queueNumber ?? '-'}</div>
+    <div class="q">#${padQueue(pass.queueNumber)}</div>
     <p class="meta"><strong>${escapeHtml(pass.doctorName)}</strong></p>
     <p class="meta">Patient: ${escapeHtml(pass.patientName)}</p>
     <p class="meta">Chit Ref: ${escapeHtml(pass.channelChitNumber)}</p>
     <p class="meta">Total Payable: LKR ${pass.totalPayable.toLocaleString()}</p>
     <div class="qr">${svg}</div>
     <div class="token">${escapeHtml(pass.qrToken)}</div>
-    <p style="font-size:11px;color:#475569;">Please scan this QR at reception on arrival.</p>
+    <p style="font-size:11px;color:#475569;">Please show this QR at reception when you arrive.</p>
   </div>
   <script>window.onload = function(){ window.focus(); window.print(); };</script>
 </body>
@@ -433,743 +450,724 @@ export default function PatientBookingPortal() {
     });
   }
 
-  return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-3 sm:px-4 sm:py-4">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-teal-600 text-white sm:h-10 sm:w-10">
-              {siteLogo ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={siteLogo} alt={siteName} className="h-7 w-7 rounded bg-white object-contain p-0.5" />
-              ) : (
-                <Stethoscope className="h-5 w-5" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold text-slate-900 sm:text-lg">{siteName}</h1>
-              <p className="truncate text-[11px] text-slate-500 sm:text-xs">
-                Online Doctor Channeling &amp; Live Queue
-              </p>
+  const clinicInitial = (siteName.trim()[0] || 'S').toUpperCase();
+  const selectedTotal = selectedSession
+    ? Number(selectedSession.doctor.defaultDoctorFee) +
+      Number(selectedSession.doctor.defaultClinicFee)
+    : 0;
+
+  // Shared Patient Details Form JSX (used in Desktop Right Panel AND Mobile Screen 2)
+  const renderPatientForm = (isMobileForm: boolean) => (
+    <form onSubmit={handleBook} className="flex flex-col gap-3.5">
+      {selectedSession ? (
+        <div className="flex items-start justify-between gap-2 rounded-xl bg-[#ecfdf5] px-3.5 py-3 text-[15px] text-[#0f172a]">
+          <div className="min-w-0">
+            <div className="font-bold">{selectedSession.doctor.fullName}</div>
+            <div className="text-[13px] text-[#334155]">
+              {getSessionIsoDate(selectedSession) === toLocalIsoDate(new Date()) ? 'Today, ' : ''}
+              {formatDayShort(getSessionIsoDate(selectedSession))} ·{' '}
+              {formatTimeShort(selectedSession.expectedStartTime)}
             </div>
           </div>
-          <nav className="flex shrink-0 items-center gap-1.5 text-xs font-medium sm:gap-2 sm:text-sm">
+          {!isMobileForm && (
+            <button
+              type="button"
+              onClick={() => setSelectedSession(null)}
+              className="shrink-0 rounded-lg border border-[#cbd5e1] bg-white px-2.5 py-1 text-xs font-semibold text-[#334155] hover:bg-slate-50"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-3.5 py-4 text-sm text-[#475569]">
+          Select a doctor session from the left to enter patient details and get your queue number.
+        </div>
+      )}
+
+      <label className="flex flex-col gap-1.5 text-[15px] font-semibold text-[#0f172a]">
+        Patient name
+        <input
+          required
+          autoComplete="name"
+          disabled={!selectedSession}
+          value={patientName}
+          onChange={(e) => setPatientName(e.target.value)}
+          placeholder="Full name"
+          className="min-h-[48px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none disabled:bg-slate-100 lg:min-h-[48px]"
+        />
+      </label>
+
+      <label className="flex flex-col gap-1.5 text-[15px] font-semibold text-[#0f172a]">
+        Mobile number
+        <input
+          required
+          type="tel"
+          inputMode="tel"
+          autoComplete="tel"
+          disabled={!selectedSession || Boolean(otpToken)}
+          value={patientMobile}
+          onChange={(e) => setPatientMobile(e.target.value)}
+          placeholder="07X XXX XXXX"
+          className="min-h-[48px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none disabled:bg-slate-100"
+        />
+      </label>
+
+      <label className="flex flex-col gap-1.5 text-[15px] font-semibold text-[#0f172a]">
+        Age <span className="text-xs font-normal text-[#64748b]">(optional)</span>
+        <input
+          inputMode="numeric"
+          disabled={!selectedSession}
+          value={patientAge}
+          onChange={(e) => setPatientAge(e.target.value.replace(/\D/g, '').slice(0, 3))}
+          placeholder="Years"
+          className="min-h-[48px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none disabled:bg-slate-100"
+        />
+      </label>
+
+      {otpToken && (
+        <div className="space-y-2 rounded-xl border border-[#0f766e]/30 bg-[#ecfdf5] p-3.5">
+          <div className="text-xs font-bold text-[#115e59]">
+            Enter 6-digit OTP sent to {otpSentTo}
+          </div>
+          {otpDemoCode && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+              Demo OTP Code:{' '}
+              <strong className="font-mono tracking-widest">{otpDemoCode}</strong>
+            </div>
+          )}
+          <input
+            required
+            inputMode="numeric"
+            maxLength={6}
+            value={otpCode}
+            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            placeholder="000000"
+            className="min-h-[48px] w-full rounded-[10px] border border-[#0f766e] bg-white px-3 text-center font-mono text-lg font-bold tracking-[0.35em] text-[#0f172a] focus:outline-none"
+          />
+          <div className="flex items-center justify-between text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setOtpToken('');
+                setOtpCode('');
+                setOtpDemoCode('');
+              }}
+              className="font-semibold text-[#475569] hover:underline"
+            >
+              Change number
+            </button>
+            <button
+              type="button"
+              disabled={otpCooldown > 0 || sendingOtp}
+              onClick={() => void handleSendOtp()}
+              className="font-semibold text-[#0f766e] hover:underline disabled:text-slate-400"
+            >
+              {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-rose-600">
+          <AlertCircle className="h-4 w-4 shrink-0" /> {error}
+        </p>
+      )}
+
+      <button
+        type="submit"
+        disabled={!selectedSession || submitting || sendingOtp}
+        className="min-h-[52px] w-full rounded-[12px] bg-[#0f766e] px-4 text-[16px] font-bold text-white transition hover:bg-[#115e59] active:scale-[0.99] disabled:opacity-50"
+      >
+        {!otpToken
+          ? sendingOtp
+            ? 'Sending OTP...'
+            : 'Confirm and get queue number'
+          : submitting
+            ? 'Confirming...'
+            : 'Verify OTP & get queue number'}
+      </button>
+
+      {selectedSession && (
+        <div className="text-center text-[14px] text-[#475569]">
+          {selectedSession.onlinePaymentPolicy === 'FULL_PAYMENT'
+            ? `Online full payment: LKR ${selectedTotal.toLocaleString()}`
+            : selectedSession.onlinePaymentPolicy === 'DEPOSIT'
+              ? `Online deposit required. Total LKR ${selectedTotal.toLocaleString()}.`
+              : `Pay LKR ${selectedTotal.toLocaleString()} at reception.`}
+        </div>
+      )}
+    </form>
+  );
+
+  // Shared Queue Pass Confirmation Card
+  const renderQueuePass = () => {
+    if (!confirmation) return null;
+    const passDateIso = confirmation.sessionDate
+      ? String(confirmation.sessionDate).slice(0, 10)
+      : toLocalIsoDate(new Date());
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[22px] font-bold text-[#115e59]">Booking confirmed</h2>
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmation(null);
+              setMobileScreen('home');
+            }}
+            className="rounded-lg border border-[#cbd5e1] bg-white px-2.5 py-1 text-xs font-semibold text-[#334155] hover:bg-slate-50"
+          >
+            Book another
+          </button>
+        </div>
+
+        <div className="flex flex-col items-center gap-3 rounded-[16px] border border-[#e2e8f0] bg-white p-5 text-center">
+          <div className="text-[14px] text-[#475569]">Your queue number</div>
+          <div className="text-[72px] font-extrabold leading-none text-[#0f766e]">
+            {padQueue(confirmation.queueNumber)}
+          </div>
+
+          {confirmation.requiresOnlinePayment ? (
+            <div className="w-full space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-left">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-700">
+                  {confirmation.onlinePaymentPolicy === 'DEPOSIT'
+                    ? 'Online Deposit Due Now'
+                    : 'Online Full Payment Due Now'}
+                </span>
+                <span className="text-base font-bold text-indigo-700">
+                  LKR {Number(confirmation.requiredOnlineAmount || 0).toLocaleString()}
+                </span>
+              </div>
+              <input
+                value={cardLast4}
+                onChange={(e) => setCardLast4(e.target.value)}
+                maxLength={4}
+                placeholder="Card last 4"
+                className="w-32 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs"
+              />
+              {payError && <p className="text-xs font-semibold text-rose-600">{payError}</p>}
+              <button
+                type="button"
+                disabled={payingOnline}
+                onClick={() =>
+                  handleOnlinePay(confirmation.appointmentId, confirmation.gatewayRef, 'confirm')
+                }
+                className="min-h-[44px] w-full rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {payingOnline
+                  ? 'Processing...'
+                  : `Pay LKR ${Number(confirmation.requiredOnlineAmount || 0).toLocaleString()} Now`}
+              </button>
+            </div>
+          ) : (
+            <>
+              <QrSvg token={confirmation.qrToken} size={156} />
+              <div className="font-mono text-xs font-bold text-[#334155]">
+                {confirmation.qrToken}
+              </div>
+            </>
+          )}
+
+          <div className="text-[15px] leading-relaxed text-[#0f172a]">
+            <strong>{confirmation.doctorName}</strong>
+            <br />
+            {formatDayShort(passDateIso)}
+            {confirmation.expectedStartTime
+              ? ` · ${formatTimeShort(confirmation.expectedStartTime)}`
+              : ''}
+            <br />
+            <span className="text-[#475569]">
+              Pay LKR {Number(confirmation.totalPayable || 0).toLocaleString()} at reception
+            </span>
+          </div>
+
+          {!confirmation.requiresOnlinePayment && (
+            <div className="mt-1 flex w-full flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => printPass(confirmation)}
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0f172a] px-3 text-xs font-bold text-white hover:bg-slate-800"
+              >
+                <Printer className="h-4 w-4" /> Print QR pass
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTrackQuery(confirmation.qrToken);
+                  setActiveTab('track');
+                  setMobileScreen('track');
+                  lookupBooking(confirmation.qrToken);
+                }}
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-[#ccfbf1] px-3 text-xs font-bold text-[#115e59] hover:bg-[#99f6e4]"
+              >
+                Track live queue
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="text-center text-[14px] text-[#334155]">
+          Take a screenshot and show it when you arrive.
+        </div>
+      </div>
+    );
+  };
+
+  // Shared Track My Booking View
+  const renderTrackView = () => (
+    <div className="mx-auto flex w-full max-w-[540px] flex-col gap-4">
+      <h1 className="text-[24px] font-bold text-[#0f172a] lg:text-[30px]">Track my booking</h1>
+
+      <form onSubmit={handleTrack} className="flex flex-col gap-3">
+        <label className="flex flex-col gap-1.5 text-[15px] font-semibold text-[#0f172a]">
+          QR token or Chit number
+          <input
+            required
+            value={trackQuery}
+            onChange={(e) => setTrackQuery(e.target.value)}
+            placeholder="e.g. QR-XXXXXX or CH-..."
+            className="min-h-[52px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 font-mono text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={tracking}
+          className="min-h-[52px] rounded-[12px] bg-[#0f766e] text-[17px] font-bold text-white transition hover:bg-[#115e59] disabled:opacity-50"
+        >
+          {tracking ? 'Checking...' : 'Check my place'}
+        </button>
+        {trackError && (
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-rose-600">
+            <AlertCircle className="h-4 w-4 shrink-0" /> {trackError}
+          </p>
+        )}
+      </form>
+
+      {trackResult && (
+        <div className="flex flex-col gap-3.5 rounded-[16px] border border-[#e2e8f0] bg-white p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="text-lg font-bold text-[#0f172a]">{trackResult.doctorName}</div>
+              <div className="text-xs text-[#475569]">
+                {trackResult.patientName} · {trackResult.sessionLabel}
+              </div>
+            </div>
+            <span className="rounded-full bg-[#ecfdf5] px-2.5 py-1 text-xs font-bold text-[#115e59]">
+              {trackResult.queueStatus || trackResult.bookingStatus}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-[12px] bg-[#f1f5f9] p-3.5">
+              <div className="text-[13px] text-[#334155]">Now seeing</div>
+              <div className="mt-1 text-[36px] font-extrabold leading-none text-[#0f172a]">
+                {padQueue(trackResult.currentQueueNumber)}
+              </div>
+            </div>
+            <div className="rounded-[12px] bg-[#ecfdf5] p-3.5">
+              <div className="text-[13px] text-[#334155]">Your number</div>
+              <div className="mt-1 text-[36px] font-extrabold leading-none text-[#0f766e]">
+                {padQueue(trackResult.queueNumber)}
+              </div>
+            </div>
+          </div>
+
+          <div className="text-[15px] text-[#0f172a]">
+            <strong>
+              {trackResult.patientsAhead}{' '}
+              {trackResult.patientsAhead === 1 ? 'number' : 'numbers'} to go.
+            </strong>{' '}
+            {trackResult.estimatedTime
+              ? `Estimated time ${formatTimeShort(trackResult.estimatedTime)}.`
+              : ''}
+          </div>
+
+          {trackResult.delayMinutes > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+              Session delayed by approximately {trackResult.delayMinutes} minutes.
+            </div>
+          )}
+
+          <div className="flex flex-col items-center gap-1.5 border-t border-[#f1f5f9] pt-3">
+            <QrSvg token={trackResult.qrToken} size={120} />
+            <div className="font-mono text-xs font-bold text-[#334155]">{trackResult.qrToken}</div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f4f7f7] text-[#0f172a]">
+      {/* ===== HEADER (Matches Sethsa Redesign for Mobile & Desktop) ===== */}
+      <header className="sticky top-0 z-30 border-b border-[#e2e8f0] bg-white">
+        <div className="mx-auto flex max-w-[1100px] items-center gap-2.5 px-4 py-2.5 lg:gap-4 lg:px-6 lg:py-3.5">
+          {/* Logo Badge */}
+          <div
+            aria-hidden="true"
+            className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-[#0f766e] text-base font-bold text-white"
+          >
+            {siteLogo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={siteLogo}
+                alt={siteName}
+                className="h-7 w-7 rounded-md bg-white object-contain p-0.5"
+              />
+            ) : (
+              clinicInitial
+            )}
+          </div>
+
+          {/* Site Name */}
+          <div className="min-w-0 flex-1 truncate text-[16px] font-bold text-[#0f172a] lg:text-[20px]">
+            {siteName}
+          </div>
+
+          {/* Desktop Navigation */}
+          <div className="hidden items-center gap-2 lg:flex">
+            <button
+              type="button"
+              onClick={() => setActiveTab('book')}
+              className={`min-h-[44px] rounded-[10px] px-4 text-[15px] font-bold transition ${
+                activeTab === 'book'
+                  ? 'bg-[#ccfbf1] text-[#115e59]'
+                  : 'bg-transparent text-[#115e59] hover:bg-[#ecfdf5]'
+              }`}
+            >
+              Book
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('track')}
+              className={`min-h-[44px] rounded-[10px] px-4 text-[15px] font-bold transition ${
+                activeTab === 'track'
+                  ? 'bg-[#ccfbf1] text-[#115e59]'
+                  : 'bg-transparent text-[#115e59] hover:bg-[#ecfdf5]'
+              }`}
+            >
+              Track my booking
+            </button>
             <Link
               href="/login"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-white hover:bg-slate-800 sm:px-4"
+              className="inline-flex min-h-[44px] items-center rounded-[10px] border border-[#cbd5e1] bg-white px-4 text-[15px] font-medium text-[#334155] transition hover:bg-slate-50"
             >
-              <UserCheck className="h-4 w-4" />
-              <span className="hidden sm:inline">Staff / Doctor Portal</span>
-              <span className="sm:hidden">Login</span>
+              Staff / Doctor Portal
             </Link>
-          </nav>
+          </div>
+
+          {/* Mobile Staff Button */}
+          <Link
+            href="/login"
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-[10px] border border-[#cbd5e1] bg-white px-3 text-[14px] font-medium text-[#334155] lg:hidden"
+          >
+            Staff
+          </Link>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-3 py-5 pb-24 sm:px-4 sm:py-8 sm:pb-10">
-        <section className="mb-6 rounded-2xl bg-gradient-to-r from-teal-700 to-cyan-700 p-6 text-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-2xl font-bold">Doctor Channeling &amp; Arrival Pass</h2>
-              <p className="mt-1 max-w-2xl text-sm text-teal-50">
-                Book online to get your queue number and scannable QR pass, or track your live queue
-                position and estimated consultation time.
-              </p>
-            </div>
-            <div className="flex rounded-xl bg-white/15 p-1 text-sm font-semibold">
-              <button
-                type="button"
-                onClick={() => setActiveTab('book')}
-                className={`rounded-lg px-4 py-2 transition ${
-                  activeTab === 'book'
-                    ? 'bg-white text-teal-800 shadow-sm'
-                    : 'text-white hover:bg-white/10'
-                }`}
-              >
-                Book Appointment
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('track')}
-                className={`rounded-lg px-4 py-2 transition ${
-                  activeTab === 'track'
-                    ? 'bg-white text-teal-800 shadow-sm'
-                    : 'text-white hover:bg-white/10'
-                }`}
-              >
-                Track My Booking
-              </button>
-            </div>
-          </div>
-        </section>
-
+      {/* ================================================================= */}
+      {/* DESKTOP VIEW (lg+)                                                */}
+      {/* ================================================================= */}
+      <main className="mx-auto hidden max-w-[1100px] px-6 py-8 lg:block">
         {activeTab === 'track' ? (
-          <section className="mx-auto max-w-2xl space-y-6">
-            <form
-              onSubmit={handleTrack}
-              className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-            >
-              <h3 className="text-base font-semibold text-slate-900">
-                Check Live Queue Status &amp; ETA
-              </h3>
-              <p className="mt-1 text-xs text-slate-500">
-                Enter the QR Token (e.g. <code>QR-XXXXXX</code>) or Chit Number (e.g.{' '}
-                <code>CH-...</code>) from your confirmation pass.
-              </p>
-              <div className="mt-4 flex gap-2">
-                <input
-                  required
-                  value={trackQuery}
-                  onChange={(e) => setTrackQuery(e.target.value)}
-                  placeholder="Enter QR token or Chit number..."
-                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 font-mono text-sm focus:border-teal-600 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={tracking}
-                  className="rounded-lg bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
-                >
-                  {tracking ? 'Checking...' : 'Track'}
-                </button>
-              </div>
-              {trackError && (
-                <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-red-600">
-                  <AlertCircle className="h-4 w-4" /> {trackError}
-                </p>
-              )}
-            </form>
-
-            {trackResult && (
-              <div className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-teal-100 px-2.5 py-0.5 text-xs font-semibold text-teal-800">
-                        {trackResult.queueStatus || trackResult.bookingStatus}
-                      </span>
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                        {trackResult.sessionStatus}
-                      </span>
-                    </div>
-                    <h4 className="mt-2 text-xl font-bold text-slate-900">
-                      {trackResult.doctorName}
-                    </h4>
-                    <p className="text-xs text-slate-500">
-                      {trackResult.specialty} · {trackResult.branchName} · {trackResult.sessionLabel}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-700">
-                      Patient: <span className="font-semibold">{trackResult.patientName}</span>
-                    </p>
-                  </div>
-                  <div className="text-center">
-                    <QrSvg token={trackResult.qrToken} size={120} />
-                    <div className="mt-1 font-mono text-xs font-bold text-slate-800">
-                      {trackResult.qrToken}
-                    </div>
-                  </div>
-                </div>
-
-                {trackResult.delayMinutes > 0 && (
-                  <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-                    Notice: This session is currently delayed by approximately{' '}
-                    {trackResult.delayMinutes} minutes.
-                  </div>
-                )}
-
-                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-xl bg-teal-50 p-3 text-center">
-                    <div className="text-[11px] font-medium text-teal-700">Your Number</div>
-                    <div className="mt-1 text-2xl font-black text-teal-900">
-                      {trackResult.queueNumber !== null ? `#${trackResult.queueNumber}` : '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-slate-100 p-3 text-center">
-                    <div className="text-[11px] font-medium text-slate-500">Now Serving</div>
-                    <div className="mt-1 text-2xl font-black text-slate-900">
-                      {trackResult.currentQueueNumber !== null
-                        ? `#${trackResult.currentQueueNumber}`
-                        : '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-slate-100 p-3 text-center">
-                    <div className="text-[11px] font-medium text-slate-500">Waiting Ahead</div>
-                    <div className="mt-1 text-2xl font-black text-slate-900">
-                      {trackResult.patientsAhead}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-slate-100 p-3 text-center">
-                    <div className="text-[11px] font-medium text-slate-500">Approx. ETA</div>
-                    <div className="mt-1 text-lg font-bold text-slate-900">
-                      {new Date(trackResult.estimatedTime).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-4 space-y-3 border-t border-slate-100 pt-4 text-xs text-slate-600">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      Chit Ref:{' '}
-                      <span className="font-mono font-semibold text-slate-900">
-                        {trackResult.channelChitNumber}
-                      </span>{' '}
-                      · Total:{' '}
-                      <span className="font-semibold">
-                        LKR {trackResult.totalPayable.toLocaleString()}
-                      </span>{' '}
-                      ({trackResult.paymentStatus})
-                      {(trackResult.paidAmount ?? 0) > 0 && (
-                        <>
-                          {' '}
-                          · Paid:{' '}
-                          <span className="font-semibold text-emerald-700">
-                            LKR {(trackResult.paidAmount ?? 0).toLocaleString()}
-                          </span>
-                        </>
-                      )}
-                      {(trackResult.balanceDue ?? 0) > 0 && (
-                        <>
-                          {' '}
-                          · Balance:{' '}
-                          <span className="font-semibold text-amber-700">
-                            LKR {(trackResult.balanceDue ?? 0).toLocaleString()}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => printPass(trackResult)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Printer className="h-3.5 w-3.5" /> Print Arrival Pass
-                    </button>
-                  </div>
-
-                  {trackResult.bookingStatus === 'PENDING_PAYMENT' &&
-                    (trackResult.pendingOnlineAmount ?? 0) > 0 && (
-                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3">
-                        <div className="text-indigo-900">
-                          <div className="font-semibold">
-                            Online Payment Pending: LKR{' '}
-                            {(trackResult.pendingOnlineAmount ?? 0).toLocaleString()}
-                          </div>
-                          <div className="text-[11px] text-indigo-700">
-                            Ref: {trackResult.pendingGatewayRef || '—'} · Sandbox Checkout
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={payingOnline}
-                          onClick={() =>
-                            handleOnlinePay(
-                              trackResult.appointmentId,
-                              trackResult.pendingGatewayRef,
-                              'track',
-                            )
-                          }
-                          className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                        >
-                          {payingOnline
-                            ? 'Processing...'
-                            : `Pay LKR ${(trackResult.pendingOnlineAmount ?? 0).toLocaleString()} Now`}
-                        </button>
-                      </div>
-                    )}
-                  {payError && <p className="font-medium text-red-600">{payError}</p>}
-                </div>
-              </div>
-            )}
-          </section>
+          renderTrackView()
         ) : (
-          <>
-            {confirmation && (
-              <div
-                className={`mb-8 rounded-2xl border p-6 ${
-                  confirmation.requiresOnlinePayment
-                    ? 'border-indigo-200 bg-indigo-50'
-                    : 'border-teal-200 bg-teal-50'
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex-1 min-w-[260px]">
-                    <span
-                      className={`inline-block rounded-full px-3 py-1 text-xs font-semibold text-white ${
-                        confirmation.requiresOnlinePayment ? 'bg-indigo-600' : 'bg-teal-600'
-                      }`}
-                    >
-                      {confirmation.requiresOnlinePayment
-                        ? 'Payment Required to Confirm'
-                        : confirmation.paymentStatus === 'PARTIALLY_PAID'
-                          ? 'Deposit Paid — Booking Confirmed'
-                          : confirmation.paymentStatus === 'PAID'
-                            ? 'Paid & Confirmed'
-                            : 'Booking Confirmed'}
-                    </span>
-                    <h3 className="mt-2 text-2xl font-bold text-slate-900">
-                      Queue Number: #{confirmation.queueNumber}
-                    </h3>
-                    <p className="text-sm text-slate-700">
-                      {confirmation.doctorName} · Patient: {confirmation.patientName}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-600">
-                      Chit Ref:{' '}
-                      <span className="font-mono font-semibold">
-                        {confirmation.channelChitNumber}
-                      </span>{' '}
-                      · Total Payable:{' '}
-                      <span className="font-semibold">
-                        LKR {confirmation.totalPayable.toLocaleString()}
-                      </span>{' '}
-                      (Doctor LKR {confirmation.doctorFee.toLocaleString()} + Clinic LKR{' '}
-                      {confirmation.clinicServiceFee.toLocaleString()})
-                    </p>
-                    {confirmation.paymentStatus === 'PARTIALLY_PAID' && (
-                      <p className="mt-1 text-xs font-semibold text-indigo-800">
-                        Paid Online: LKR {(confirmation.paidAmount ?? 0).toLocaleString()} ·
-                        Balance Due at Reception: LKR{' '}
-                        {(confirmation.balanceDue ?? 0).toLocaleString()}
-                      </p>
-                    )}
+          <div className="flex items-start gap-6">
+            {/* Left Column: Doctor Booking List */}
+            <section className="flex min-w-0 flex-1 flex-col gap-4">
+              <h1 className="text-[30px] font-bold leading-tight text-[#0f172a]">
+                Book your doctor
+              </h1>
 
-                    {confirmation.requiresOnlinePayment ? (
-                      <div className="mt-4 max-w-md rounded-xl border border-indigo-200 bg-white p-4 space-y-3">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-700">
-                            {confirmation.onlinePaymentPolicy === 'DEPOSIT'
-                              ? 'Online Deposit Due Now'
-                              : 'Online Full Payment Due Now'}
-                          </span>
-                          <span className="text-base font-bold text-indigo-700">
-                            LKR {confirmation.requiredOnlineAmount.toLocaleString()}
-                          </span>
-                        </div>
-                        {confirmation.balanceAfterOnline > 0 && (
-                          <div className="text-[11px] text-slate-500">
-                            Remaining balance payable at reception: LKR{' '}
-                            {confirmation.balanceAfterOnline.toLocaleString()}
-                          </div>
-                        )}
-                        <div className="text-[11px] font-mono text-slate-400">
-                          Gateway Ref: {confirmation.gatewayRef} (Sandbox Mode)
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-medium text-slate-600">
-                            Card Last 4 Digits (Sandbox)
-                          </label>
-                          <input
-                            value={cardLast4}
-                            onChange={(e) => setCardLast4(e.target.value)}
-                            maxLength={4}
-                            className="mt-1 w-32 rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                          />
-                        </div>
-                        {payError && <p className="text-xs font-medium text-red-600">{payError}</p>}
-                        <button
-                          type="button"
-                          disabled={payingOnline}
-                          onClick={() =>
-                            handleOnlinePay(
-                              confirmation.appointmentId,
-                              confirmation.gatewayRef,
-                              'confirm',
-                            )
-                          }
-                          className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                        >
-                          {payingOnline
-                            ? 'Processing Payment...'
-                            : `Pay LKR ${confirmation.requiredOnlineAmount.toLocaleString()} Now`}
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => printPass(confirmation)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-                        >
-                          <Printer className="h-3.5 w-3.5" /> Print QR Pass
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTrackQuery(confirmation.qrToken);
-                            setActiveTab('track');
-                            lookupBooking(confirmation.qrToken);
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-white px-3.5 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100"
-                        >
-                          Track Live Queue
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {!confirmation.requiresOnlinePayment && (
-                    <div className="rounded-xl border border-teal-300 bg-white p-3 text-center">
-                      <QrSvg token={confirmation.qrToken} size={140} />
-                      <p className="mt-2 font-mono text-sm font-bold text-slate-900">
-                        {confirmation.qrToken}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-slate-500">
-                        Scan at reception on arrival
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className="grid gap-6 lg:grid-cols-3">
-              <div className="lg:col-span-2">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-base font-semibold text-slate-900">
-                    Available Doctor Sessions
-                  </h3>
-                  <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-                    <div className="relative flex-1 sm:flex-initial">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                      <input
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search doctor or specialty..."
-                        className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs focus:border-teal-600 focus:outline-none sm:w-64 sm:py-1.5"
-                      />
-                    </div>
-                    {branches.length > 1 && (
-                      <select
-                        value={branchFilter}
-                        onChange={(e) => setBranchFilter(e.target.value)}
-                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium sm:py-1.5"
-                      >
-                        <option value="ALL">All Branches</option>
-                        {branches.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                </div>
-
-                {availableDates.length > 1 && (
-                  <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {/* 6-Day Date Pills */}
+              <div className="flex flex-wrap gap-2">
+                {next6Days.map((d) => {
+                  const active = selectedDayIso === d.iso;
+                  return (
                     <button
+                      key={d.iso}
                       type="button"
-                      onClick={() => setDateFilter('ALL')}
-                      className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                        dateFilter === 'ALL'
-                          ? 'bg-teal-600 text-white shadow-sm'
-                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      onClick={() => setSelectedDayIso(d.iso)}
+                      className={`min-h-[48px] rounded-[12px] px-[18px] text-[15px] font-medium transition ${
+                        active
+                          ? 'bg-[#0f766e] text-white'
+                          : 'border border-[#cbd5e1] bg-white text-[#0f172a] hover:bg-slate-50'
                       }`}
                     >
-                      All Days
+                      {d.desktopLabel}
                     </button>
-                    {availableDates.map((d) => (
-                      <button
-                        key={d.iso}
-                        type="button"
-                        onClick={() => setDateFilter(d.iso)}
-                        className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                          dateFilter === d.iso
-                            ? 'bg-teal-600 text-white shadow-sm'
-                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  );
+                })}
+              </div>
+
+              {/* Search Input */}
+              <input
+                aria-label="Search doctor or specialty"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search doctor or specialty"
+                className="min-h-[48px] w-full rounded-[12px] border border-[#cbd5e1] bg-white px-3.5 text-[16px] text-[#0f172a] focus:border-[#0f766e] focus:outline-none"
+              />
+
+              {/* Doctor Cards */}
+              {loading ? (
+                <div className="rounded-[16px] border border-[#e2e8f0] bg-white p-8 text-center text-sm text-[#475569]">
+                  Loading available doctors...
+                </div>
+              ) : filteredSessions.length === 0 ? (
+                <div className="rounded-[16px] border border-dashed border-[#94a3b8] bg-white p-8 text-center text-[15px] text-[#334155]">
+                  No doctor sessions scheduled for{' '}
+                  <strong>{formatDayShort(selectedDayIso)}</strong>. Try another day above.
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {filteredSessions.map((s) => {
+                    const total =
+                      Number(s.doctor.defaultDoctorFee) + Number(s.doctor.defaultClinicFee);
+                    const remaining = Math.max(0, s.maxPatients - s.bookedCount);
+                    const isSelected = selectedSession?.id === s.id;
+                    const sIso = getSessionIsoDate(s);
+                    const isToday = sIso === toLocalIsoDate(new Date());
+                    const specialty =
+                      s.doctor.specialties.map((sp) => sp.specialty.name).join(', ') || 'General';
+
+                    return (
+                      <article
+                        key={s.id}
+                        onClick={() => {
+                          setConfirmation(null);
+                          setSelectedSession(isSelected ? null : s);
+                        }}
+                        className={`flex cursor-pointer flex-wrap items-start justify-between gap-4 rounded-[16px] bg-white p-5 transition ${
+                          isSelected
+                            ? 'border-2 border-[#0f766e]'
+                            : 'border border-[#e2e8f0] hover:border-[#94a3b8]'
                         }`}
                       >
-                        {d.label} ({d.count})
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {loading ? (
-                  <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-                    Loading active sessions...
-                  </div>
-                ) : filteredSessions.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-                    {sessions.length === 0
-                      ? 'No active sessions available right now. Start the API and seed the database to view sessions.'
-                      : 'No sessions match your search filter.'}
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {filteredSessions.map((s) => {
-                      const total =
-                        Number(s.doctor.defaultDoctorFee) + Number(s.doctor.defaultClinicFee);
-                      const remaining = Math.max(0, s.maxPatients - s.bookedCount);
-                      const isSelected = selectedSession?.id === s.id;
-                      return (
-                        <div
-                          key={s.id}
-                          onClick={() => {
-                            if (isSelected) {
-                              setSelectedSession(null);
-                              return;
-                            }
-                            setSelectedSession(s);
-                            if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-                              document
-                                .getElementById('booking-form-card')
-                                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }
-                          }}
-                          className={`cursor-pointer rounded-2xl border p-4 transition active:scale-[0.99] ${
-                            isSelected
-                              ? 'border-teal-600 bg-teal-50/40 ring-2 ring-teal-500/20'
-                              : 'border-slate-200 bg-white hover:border-slate-300'
-                          }`}
-                        >
-                          {/* Row 1: Doctor Name + Total Fee cleanly aligned side-by-side */}
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0 flex-1">
-                              <h4 className="truncate text-base font-bold text-slate-900">
-                                {s.doctor.fullName}
-                              </h4>
-                              <p className="mt-0.5 text-xs text-slate-500">
-                                {s.doctor.specialties.map((sp) => sp.specialty.name).join(', ') ||
-                                  'General'}
-                                {s.branch.name ? ` · ${s.branch.name}` : ''}
-                              </p>
-                            </div>
-                            <div className="shrink-0 text-right">
-                              <div className="text-base font-extrabold text-teal-800">
-                                LKR {total.toLocaleString()}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                Dr {Number(s.doctor.defaultDoctorFee).toLocaleString()} + Clinic{' '}
-                                {Number(s.doctor.defaultClinicFee).toLocaleString()}
-                              </div>
-                            </div>
+                        <div>
+                          <h2 className="text-[22px] font-bold leading-snug text-[#0f172a]">
+                            {s.doctor.fullName}
+                          </h2>
+                          <div className="text-[15px] text-[#475569]">{specialty}</div>
+                          <div className="mt-3 text-[18px] font-bold text-[#115e59]">
+                            {isToday ? 'Today, ' : ''}
+                            {formatDayShort(sIso)} · {formatTimeShort(s.expectedStartTime)}
                           </div>
-
-                          {/* Row 2: Date & Time neatly grouped */}
-                          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                            <span className="inline-flex items-center gap-1.5 font-medium">
-                              <Calendar className="h-3.5 w-3.5 text-teal-600" />
-                              {new Date(s.sessionDate).toLocaleDateString()} ({s.label})
-                            </span>
-                            <span className="inline-flex items-center gap-1.5 font-medium">
-                              <Clock className="h-3.5 w-3.5 text-teal-600" />
-                              Starts{' '}
-                              {new Date(s.expectedStartTime).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
-                          </div>
-
-                          {/* Row 3: Slots & Payment Policy */}
-                          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
-                              {remaining} / {s.maxPatients} slots left
-                            </span>
-                            {s.onlinePaymentPolicy && POLICY_BADGE[s.onlinePaymentPolicy] && (
-                              <span
-                                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${POLICY_BADGE[s.onlinePaymentPolicy].className}`}
-                              >
-                                {POLICY_BADGE[s.onlinePaymentPolicy].label}
-                              </span>
-                            )}
-                            {s.delayMinutes && s.delayMinutes > 0 ? (
-                              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
-                                Delayed ~{s.delayMinutes}m
-                              </span>
-                            ) : null}
+                          <div className="mt-0.5 text-[14px] font-medium text-[#166534]">
+                            {remaining} of {s.maxPatients} places left
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
 
-              <div id="booking-form-card" className="scroll-mt-20">
-                <div className="sticky top-20 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <h3 className="text-base font-semibold text-slate-900">
-                    Complete Online Booking
-                  </h3>
-                  {!selectedSession ? (
-                    <p className="mt-2 text-sm text-slate-500">
-                      Select a doctor session from the left to enter patient details and get your
-                      queue number.
-                    </p>
-                  ) : (
-                    <form onSubmit={handleBook} className="mt-4 space-y-4">
-                      <div className="flex items-start justify-between gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
-                        <div className="min-w-0">
-                          <div className="font-semibold text-slate-900">
-                            {selectedSession.doctor.fullName}
+                        <div className="text-right">
+                          <div className="text-[22px] font-bold text-[#0f172a]">
+                            LKR {total.toLocaleString()}
                           </div>
-                          <div>
-                            {selectedSession.label} · {selectedSession.branch.name}
+                          <div className="text-[13px] text-[#475569]">
+                            Doctor {Number(s.doctor.defaultDoctorFee).toLocaleString()} + Clinic{' '}
+                            {Number(s.doctor.defaultClinicFee).toLocaleString()}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedSession(null)}
-                          className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                        >
-                          Clear
-                        </button>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700">
-                          Patient Full Name
-                        </label>
-                        <input
-                          required
-                          value={patientName}
-                          onChange={(e) => setPatientName(e.target.value)}
-                          placeholder="e.g. Kamal Perera"
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700">
-                          Mobile Number (for OTP &amp; Chit SMS)
-                        </label>
-                        <input
-                          required
-                          disabled={Boolean(otpToken)}
-                          value={patientMobile}
-                          onChange={(e) => setPatientMobile(e.target.value)}
-                          placeholder="077 123 4567"
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none disabled:bg-slate-100"
-                        />
-                      </div>
-
-                      {otpToken && (
-                        <div className="space-y-2.5 rounded-xl border border-teal-200 bg-teal-50/60 p-3.5">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-semibold text-teal-900">
-                              OTP sent to {otpSentTo}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOtpToken('');
-                                setOtpCode('');
-                                setOtpDemoCode('');
-                                setError('');
-                              }}
-                              className="font-semibold text-slate-500 underline hover:text-slate-800"
-                            >
-                              Change number
-                            </button>
-                          </div>
-                          {otpDemoCode && (
-                            <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] text-indigo-900">
-                              SMS Gateway is in <strong>Demo Mode</strong>. Test OTP code:{' '}
-                              <span className="font-mono font-bold">{otpDemoCode}</span>
-                            </div>
-                          )}
-                          <div>
-                            <label className="block text-xs font-medium text-slate-700">
-                              Enter 6-Digit Verification Code
-                            </label>
-                            <input
-                              required
-                              inputMode="numeric"
-                              maxLength={6}
-                              value={otpCode}
-                              onChange={(e) =>
-                                setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
-                              }
-                              placeholder="123456"
-                              className="mt-1 w-full rounded-lg border border-teal-300 bg-white px-3 py-2 text-center font-mono text-lg font-bold tracking-[0.35em] focus:border-teal-600 focus:outline-none"
-                            />
-                          </div>
-                          <div className="flex items-center justify-between text-[11px] text-slate-600">
-                            <span>Code expires in 5 minutes</span>
-                            <button
-                              type="button"
-                              disabled={otpCooldown > 0 || sendingOtp}
-                              onClick={() => void handleSendOtp()}
-                              className="font-semibold text-teal-700 hover:underline disabled:text-slate-400 disabled:no-underline"
-                            >
-                              {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {error && <p className="text-xs font-medium text-red-600">{error}</p>}
-                      <button
-                        type="submit"
-                        disabled={submitting || sendingOtp}
-                        className="w-full rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
-                      >
-                        {!otpToken
-                          ? sendingOtp
-                            ? 'Sending OTP...'
-                            : 'Send OTP Verification Code'
-                          : submitting
-                            ? 'Verifying & Booking...'
-                            : 'Verify OTP & Confirm Booking'}
-                      </button>
-                    </form>
-                  )}
+                      </article>
+                    );
+                  })}
                 </div>
-              </div>
-            </div>
-          </>
+              )}
+            </section>
+
+            {/* Right Column: Patient Details or Confirmed Pass */}
+            <aside className="sticky top-24 w-[360px] shrink-0 rounded-[16px] border border-[#e2e8f0] bg-white p-5">
+              {confirmation ? (
+                renderQueuePass()
+              ) : (
+                <div className="flex flex-col gap-3.5">
+                  <h2 className="text-[20px] font-bold text-[#0f172a]">Patient details</h2>
+                  {renderPatientForm(false)}
+                </div>
+              )}
+            </aside>
+          </div>
         )}
       </main>
 
-      {/* Mobile App Bottom Navigation Bar */}
+      {/* ================================================================= */}
+      {/* MOBILE VIEW (< lg) — 4-Screen Native App Flow                     */}
+      {/* ================================================================= */}
+      <main className="flex flex-col gap-3.5 p-4 pb-24 lg:hidden">
+        {/* Screen 1: Book your doctor */}
+        {mobileScreen === 'home' && (
+          <>
+            <h1 className="text-[24px] font-bold text-[#0f172a]">Book your doctor</h1>
+
+            {/* 6-Day Grid */}
+            <div className="grid grid-cols-6 gap-1.5">
+              {next6Days.map((d) => {
+                const active = selectedDayIso === d.iso;
+                return (
+                  <button
+                    key={d.iso}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSelectedDayIso(d.iso)}
+                    className={`flex h-[62px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-[14px] border transition ${
+                      active
+                        ? 'border-[#0f766e] bg-[#0f766e] text-white'
+                        : 'border-[#cbd5e1] bg-white text-[#0f172a]'
+                    }`}
+                  >
+                    <span className="text-[12px] leading-none">{d.top}</span>
+                    <span className="text-[19px] font-bold leading-tight">{d.dayNum}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search Input */}
+            <input
+              aria-label="Search doctor or specialty"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search doctor or specialty"
+              className="min-h-[48px] w-full rounded-[12px] border border-[#cbd5e1] bg-white px-3.5 text-[16px] text-[#0f172a] focus:border-[#0f766e] focus:outline-none"
+            />
+
+            {/* Mobile Doctor Session Cards */}
+            {loading ? (
+              <div className="rounded-[16px] border border-[#e2e8f0] bg-white p-6 text-center text-sm text-[#475569]">
+                Loading available doctors...
+              </div>
+            ) : filteredSessions.length === 0 ? (
+              <div className="rounded-[16px] border border-dashed border-[#94a3b8] bg-white p-5 text-[15px] text-[#334155]">
+                No doctor sessions scheduled for{' '}
+                <strong>{formatDayShort(selectedDayIso)}</strong>. Tap another day above.
+              </div>
+            ) : (
+              filteredSessions.map((s) => {
+                const total =
+                  Number(s.doctor.defaultDoctorFee) + Number(s.doctor.defaultClinicFee);
+                const remaining = Math.max(0, s.maxPatients - s.bookedCount);
+                const sIso = getSessionIsoDate(s);
+                const isToday = sIso === toLocalIsoDate(new Date());
+                const specialty =
+                  s.doctor.specialties.map((sp) => sp.specialty.name).join(', ') || 'General';
+
+                return (
+                  <article
+                    key={s.id}
+                    className="flex flex-col gap-3 rounded-[16px] border border-[#e2e8f0] bg-white p-4"
+                  >
+                    <div>
+                      <h2 className="text-[20px] font-bold leading-snug text-[#0f172a]">
+                        {s.doctor.fullName}
+                      </h2>
+                      <div className="text-[14px] text-[#475569]">{specialty}</div>
+                    </div>
+
+                    <div className="flex flex-col gap-0.5 rounded-[12px] bg-[#ecfdf5] p-3">
+                      <div className="text-[18px] font-bold text-[#115e59]">
+                        {isToday ? 'Today, ' : ''}
+                        {formatTimeShort(s.expectedStartTime)}
+                      </div>
+                      <div className="text-[14px] text-[#334155]">
+                        {formatDayShort(sIso)} · {s.label}
+                      </div>
+                    </div>
+
+                    <div className="flex items-end justify-between gap-3">
+                      <div>
+                        <div className="text-[20px] font-bold text-[#0f172a]">
+                          LKR {total.toLocaleString()}
+                        </div>
+                        <div className="text-[13px] text-[#475569]">
+                          Doctor {Number(s.doctor.defaultDoctorFee).toLocaleString()} + Clinic{' '}
+                          {Number(s.doctor.defaultClinicFee).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="text-right text-[14px] font-semibold text-[#166534]">
+                        {remaining} of {s.maxPatients} places left
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmation(null);
+                        setSelectedSession(s);
+                        setMobileScreen('form');
+                      }}
+                      className="min-h-[52px] w-full rounded-[12px] bg-[#0f766e] text-[17px] font-bold text-white transition active:scale-[0.99]"
+                    >
+                      Book this session
+                    </button>
+
+                    <div className="text-center text-[13px] text-[#475569]">
+                      {s.onlinePaymentPolicy === 'FULL_PAYMENT'
+                        ? 'Online full payment required.'
+                        : s.onlinePaymentPolicy === 'DEPOSIT'
+                          ? 'Online deposit required to confirm.'
+                          : 'No online payment. Pay at reception.'}
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </>
+        )}
+
+        {/* Screen 2: Patient details */}
+        {mobileScreen === 'form' && (
+          <>
+            <button
+              type="button"
+              onClick={() => setMobileScreen('home')}
+              className="self-start min-h-[44px] text-[16px] font-semibold text-[#0f766e]"
+            >
+              ← Back
+            </button>
+            <h1 className="text-[24px] font-bold text-[#0f172a]">Patient details</h1>
+            {renderPatientForm(true)}
+          </>
+        )}
+
+        {/* Screen 3: Queue pass */}
+        {mobileScreen === 'pass' && renderQueuePass()}
+
+        {/* Screen 4: Track my booking */}
+        {mobileScreen === 'track' && renderTrackView()}
+      </main>
+
+      {/* ===== MOBILE BOTTOM NAVIGATION BAR (< lg) ===== */}
       <nav
-        aria-label="Patient Mobile Navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur pb-safe sm:hidden"
+        aria-label="Main"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-2 gap-2 border-t border-[#e2e8f0] bg-white px-4 py-2 pb-safe lg:hidden"
       >
-        <div className="grid grid-cols-3 items-stretch px-2 pt-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('book')}
-            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
-              activeTab === 'book' ? 'text-teal-700' : 'text-slate-500 active:bg-slate-100'
-            }`}
-          >
-            <div
-              className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
-                activeTab === 'book' ? 'bg-teal-100 text-teal-700' : ''
-              }`}
-            >
-              <Calendar className="h-4 w-4" />
-            </div>
-            <span>Book Doctor</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('track')}
-            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
-              activeTab === 'track' ? 'text-teal-700' : 'text-slate-500 active:bg-slate-100'
-            }`}
-          >
-            <div
-              className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
-                activeTab === 'track' ? 'bg-teal-100 text-teal-700' : ''
-              }`}
-            >
-              <Search className="h-4 w-4" />
-            </div>
-            <span>Track Queue</span>
-          </button>
-
-          <Link
-            href="/login"
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold text-slate-500 active:bg-slate-100"
-          >
-            <div className="flex h-7 w-12 items-center justify-center rounded-full">
-              <UserCheck className="h-4 w-4" />
-            </div>
-            <span>Staff Login</span>
-          </Link>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('book');
+            setMobileScreen(confirmation ? 'pass' : 'home');
+          }}
+          className={`min-h-[52px] rounded-[12px] text-[15px] font-bold text-[#115e59] transition ${
+            mobileScreen !== 'track' ? 'bg-[#ccfbf1]' : 'bg-white'
+          }`}
+        >
+          Book
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('track');
+            setMobileScreen('track');
+          }}
+          className={`min-h-[52px] rounded-[12px] text-[15px] font-bold text-[#115e59] transition ${
+            mobileScreen === 'track' ? 'bg-[#ccfbf1]' : 'bg-white'
+          }`}
+        >
+          Track my booking
+        </button>
       </nav>
     </div>
   );
