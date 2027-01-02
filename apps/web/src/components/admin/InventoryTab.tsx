@@ -458,10 +458,28 @@ export function InventoryTab({ user, tenantKey }: Props) {
     setToast('');
   }
 
+  const modalBatches = useMemo(() => {
+    if (!activeItem) return [];
+    const sorted = [...activeItem.batches].sort((a: any, b: any) =>
+      (getBatchExpIso(a) || '9999-12-31').localeCompare(getBatchExpIso(b) || '9999-12-31'),
+    );
+    if (updateMode === 'count' || updateMode === 'use') {
+      return sorted.filter((b: any) => Number(b.availableQty || 0) > 0);
+    }
+    return sorted;
+  }, [activeItem, updateMode]);
+
+  useEffect(() => {
+    if (!activeItem) return;
+    if (modalBatches.length > 0 && !modalBatches.some((b: any) => b.id === selectedBatchId)) {
+      setSelectedBatchId(modalBatches[0].id);
+    }
+  }, [activeItem, modalBatches, selectedBatchId]);
+
   const activeBatch = useMemo(() => {
     if (!activeItem) return null;
-    return activeItem.batches.find((b: any) => b.id === selectedBatchId) || null;
-  }, [activeItem, selectedBatchId]);
+    return modalBatches.find((b: any) => b.id === selectedBatchId) || modalBatches[0] || null;
+  }, [activeItem, modalBatches, selectedBatchId]);
 
   const packSizes = useMemo(() => {
     if (!activeItem) return [];
@@ -599,22 +617,22 @@ export function InventoryTab({ user, tenantKey }: Props) {
   return (
     <div className="space-y-4">
       {/* Top Header: Medicine Inventory + Branch + "+ Add medicine" */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-bold text-[#131a2e] sm:text-xl">Medicine Inventory</h2>
-          <p className="text-xs text-[#5b6478]">
+          <h2 className="text-base font-bold text-[#131a2e] sm:text-lg">Medicine Inventory</h2>
+          <p className="text-[11px] text-[#5b6478]">
             Stock &amp; FEFO batch tracking ·{' '}
             {canUpdateStock ? 'Updates enabled' : 'Read-only access'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           {branches.length > 0 && (
             <select
               aria-label="Branch"
               value={selectedBranchId}
               onChange={(e) => setSelectedBranchId(e.target.value)}
-              className="h-11 min-w-0 flex-1 rounded-[10px] border border-[#8a93a6] bg-white px-3 text-sm font-medium text-[#131a2e] sm:flex-none"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-[#cbd5e1] bg-white px-2.5 text-xs font-semibold text-[#131a2e] sm:flex-none"
             >
               <option value="">All Branches</option>
               {branches.map((b) => (
@@ -628,20 +646,20 @@ export function InventoryTab({ user, tenantKey }: Props) {
             <button
               type="button"
               onClick={() => openAddDrawer()}
-              className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-[#2f776f] px-4 text-sm font-bold text-white transition hover:bg-[#245e57] sm:px-5"
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg bg-[#2f776f] px-3 text-xs font-bold text-white transition hover:bg-[#245e57] sm:px-3.5"
             >
-              <Plus className="h-4 w-4" /> Add medicine
+              <Plus className="h-3.5 w-3.5" /> Add medicine
             </button>
           )}
         </div>
       </div>
 
       {/* Sub-navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-[#d5d9e2] pb-3">
+      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#e2e8f0] pb-2.5 no-scrollbar">
         <button
           type="button"
           onClick={() => setSubView('catalogue')}
-          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] px-4 text-xs font-semibold transition ${
+          className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
             subView === 'catalogue'
               ? 'bg-[#131a2e] text-white'
               : 'border border-[#d5d9e2] bg-white text-[#131a2e] hover:bg-slate-50'
@@ -652,7 +670,7 @@ export function InventoryTab({ user, tenantKey }: Props) {
         <button
           type="button"
           onClick={() => setSubView('ledger')}
-          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] px-4 text-xs font-semibold transition ${
+          className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
             subView === 'ledger'
               ? 'bg-[#131a2e] text-white'
               : 'border border-[#d5d9e2] bg-white text-[#131a2e] hover:bg-slate-50'
@@ -664,7 +682,7 @@ export function InventoryTab({ user, tenantKey }: Props) {
           <button
             type="button"
             onClick={() => setSubView('modules')}
-            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] px-4 text-xs font-semibold transition ${
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
               subView === 'modules'
                 ? 'bg-[#131a2e] text-white'
                 : 'border border-[#d5d9e2] bg-white text-[#131a2e] hover:bg-slate-50'
@@ -729,44 +747,46 @@ export function InventoryTab({ user, tenantKey }: Props) {
           )}
 
           {/* Filter Pills + Search Bar */}
-          <div className="flex flex-wrap items-center gap-2">
-            {(
-              [
-                ['all', 'All'],
-                ['low', 'Low stock'],
-                ['out', 'Out of stock'],
-                ['soon', 'Expiring in 60 days'],
-                ['expired', 'Expired'],
-              ] as [FilterKey, string][]
-            ).map(([key, label]) => {
-              const count = enrichedItems.filter(filterTests[key]).length;
-              const active = filter === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setFilter(key)}
-                  className={`min-h-[40px] rounded-full border border-[#8a93a6] px-4 text-xs font-semibold transition ${
-                    active
-                      ? 'bg-[#131a2e] text-white'
-                      : 'bg-white text-[#131a2e] hover:bg-slate-50'
-                  }`}
-                >
-                  {label} · {count}
-                </button>
-              );
-            })}
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+              {(
+                [
+                  ['all', 'All'],
+                  ['low', 'Low stock'],
+                  ['out', 'Out of stock'],
+                  ['soon', 'Expiring 60d'],
+                  ['expired', 'Expired'],
+                ] as [FilterKey, string][]
+              ).map(([key, label]) => {
+                const count = enrichedItems.filter(filterTests[key]).length;
+                const active = filter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setFilter(key)}
+                    className={`h-7 shrink-0 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-semibold transition ${
+                      active
+                        ? 'border-[#131a2e] bg-[#131a2e] text-white'
+                        : 'border-[#cbd5e1] bg-white text-[#334155] hover:bg-slate-50'
+                    }`}
+                  >
+                    {label} · {count}
+                  </button>
+                );
+              })}
+            </div>
 
-            <div className="relative min-w-[220px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5b6478]" />
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748b]" />
               <input
                 type="search"
                 aria-label="Search medicines by name or category"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search name or category"
-                className="h-10 w-full rounded-[10px] border border-[#8a93a6] bg-white pl-9 pr-3 text-sm text-[#131a2e] focus:border-[#2f776f] focus:outline-none"
+                className="compact-field h-9 w-full rounded-lg border border-[#cbd5e1] bg-white pl-8 pr-3 text-xs text-[#131a2e] focus:border-[#2f776f] focus:outline-none"
               />
             </div>
           </div>
@@ -1451,29 +1471,50 @@ export function InventoryTab({ user, tenantKey }: Props) {
               })}
             </div>
 
-            {/* Batch Selector */}
+            {/* Batch Selector (hides 0-quantity batches in Count & Take out modes) */}
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-[#3b4458]">
               Batch (check the number on the pack)
-              <select
-                value={selectedBatchId}
-                onChange={(e) => {
-                  setSelectedBatchId(e.target.value);
-                  setPackCounts({ box: '', card: '', unit: '' });
-                }}
-                className="h-11 rounded-[10px] border border-[#8a93a6] bg-white px-3 text-sm font-normal text-[#131a2e]"
-              >
-                {activeItem.batches.map((b: any) => {
-                  const expIso = getBatchExpIso(b);
-                  const isExp = Boolean(expIso && expIso <= todayIso());
-                  return (
-                    <option key={b.id} value={b.id}>
-                      {b.batchNumber} · {b.availableQty} · exp {formatDateShort(b.expiryDate)}
-                      {isExp ? ' · EXPIRED, do not give out' : ''}
-                    </option>
-                  );
-                })}
-              </select>
+              {modalBatches.length === 0 ? (
+                <div className="rounded-[10px] border border-dashed border-[#cbd5e1] bg-slate-50 px-3 py-2.5 text-xs font-medium text-[#64748b]">
+                  No batches with stock remaining (0-quantity batches are hidden).
+                </div>
+              ) : (
+                <select
+                  value={activeBatch?.id || ''}
+                  onChange={(e) => {
+                    setSelectedBatchId(e.target.value);
+                    setPackCounts({ box: '', card: '', unit: '' });
+                  }}
+                  className="h-10 rounded-[10px] border border-[#8a93a6] bg-white px-3 text-xs font-medium text-[#131a2e]"
+                >
+                  {modalBatches.map((b: any) => {
+                    const expIso = getBatchExpIso(b);
+                    const isExp = Boolean(expIso && expIso <= todayIso());
+                    return (
+                      <option key={b.id} value={b.id}>
+                        {b.batchNumber} · {b.availableQty} · exp {formatDateShort(b.expiryDate)}
+                        {isExp ? ' · EXPIRED, do not give out' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
             </label>
+
+            {/* System Expected Breakdown for Selected Batch in Count Mode */}
+            {updateMode === 'count' && activeBatch && (
+              <div className="rounded-lg border border-[#bfe3da] bg-[#eefaf7] px-3 py-2 text-xs text-[#1d5c53]">
+                <span className="font-semibold">System balance for this batch:</span>{' '}
+                <strong>
+                  {activeBatch.availableQty} {activeItem.unit}
+                </strong>
+                {formatPacks(activeBatch.availableQty, activeItem.perBox, activeItem.perCard) ? (
+                  <span className="ml-1 text-[#334155]">
+                    ({formatPacks(activeBatch.availableQty, activeItem.perBox, activeItem.perCard)})
+                  </span>
+                ) : null}
+              </div>
+            )}
 
             {/* Pack Stepper Rows */}
             <div className="text-xs font-bold text-[#131a2e]">

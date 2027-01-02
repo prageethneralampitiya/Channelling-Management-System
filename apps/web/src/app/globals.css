@@ -22,11 +22,10 @@ textarea {
   touch-action: manipulation;
 }
 
-/* Prevent iOS Safari auto-zoom on input focus */
+/* Prevent iOS Safari auto-zoom on text input focus while keeping compact selects clean */
 @media (max-width: 767px) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
-  select,
-  textarea {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not(.compact-field),
+  textarea:not(.compact-field) {
     font-size: 16px !important;
   }
 }
