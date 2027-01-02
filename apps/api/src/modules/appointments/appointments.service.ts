@@ -432,40 +432,79 @@ export class AppointmentsService {
   async lookupPublicBooking(rawQuery?: string) {
     const query = rawQuery?.trim();
     if (!query) {
-      throw new BadRequestException('Please provide a QR token or Chit number');
+      throw new BadRequestException('Please enter the mobile number used to book');
     }
 
-    const appointment = await this.prisma.appointment.findFirst({
-      where: {
-        OR: [
-          { qrToken: { equals: query, mode: 'insensitive' } },
-          { channelChitNumber: { equals: query, mode: 'insensitive' } },
-        ],
-      },
-      include: {
-        tenant: { select: { name: true, currency: true } },
-        branch: { select: { name: true } },
-        patient: { select: { fullName: true } },
-        session: {
-          include: {
-            doctor: {
-              select: {
-                fullName: true,
-                specialties: { include: { specialty: { select: { name: true } } } },
-              },
+    const digits = query.replace(/\D/g, '');
+    const isPhoneLike = digits.length >= 9 && !query.toUpperCase().startsWith('QR-') && !query.toUpperCase().startsWith('CH-');
+    const last9 = isPhoneLike ? digits.slice(-9) : '';
+
+    const includeSpec = {
+      tenant: { select: { name: true, currency: true } },
+      branch: { select: { name: true } },
+      patient: { select: { fullName: true, mobile: true } },
+      session: {
+        include: {
+          doctor: {
+            select: {
+              fullName: true,
+              specialties: { include: { specialty: { select: { name: true } } } },
             },
           },
         },
-        queueEntry: true,
-        payments: {
-          include: { refunds: true },
-          orderBy: { createdAt: 'desc' },
-        },
       },
-    });
+      queueEntry: true,
+      payments: {
+        include: { refunds: true },
+        orderBy: { createdAt: 'desc' as const },
+      },
+    };
+
+    const appointment = isPhoneLike
+      ? await (async () => {
+          // Find the patient's most recent non-cancelled booking matching this mobile number
+          const candidates = await this.prisma.appointment.findMany({
+            where: {
+              status: { not: AppointmentStatus.CANCELLED },
+              patient: {
+                OR: [
+                  { mobile: { equals: query, mode: 'insensitive' } },
+                  { mobile: { endsWith: last9 } },
+                  { mobile: { contains: last9 } },
+                ],
+              },
+            },
+            include: includeSpec,
+            orderBy: { createdAt: 'desc' },
+            take: 10,
+          });
+
+          // Prefer an active/upcoming session (not yet completed), otherwise return the latest booking
+          return (
+            candidates.find(
+              (c) =>
+                c.queueEntry?.status !== QueueStatus.COMPLETED &&
+                c.queueEntry?.status !== QueueStatus.CANCELLED &&
+                c.queueEntry?.status !== QueueStatus.NO_SHOW,
+            ) ||
+            candidates[0] ||
+            null
+          );
+        })()
+      : await this.prisma.appointment.findFirst({
+          where: {
+            OR: [
+              { qrToken: { equals: query, mode: 'insensitive' } },
+              { channelChitNumber: { equals: query, mode: 'insensitive' } },
+            ],
+          },
+          include: includeSpec,
+        });
 
     if (!appointment) {
-      throw new NotFoundException('Booking not found. Please check your QR token or Chit number.');
+      throw new NotFoundException(
+        'No booking found for this mobile number. Please check the number and try again.',
+      );
     }
 
     const paidAmount = appointment.payments

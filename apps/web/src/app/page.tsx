@@ -328,6 +328,7 @@ export default function PatientBookingHome() {
         sessionDate: selectedSession.sessionDate,
         expectedStartTime: selectedSession.expectedStartTime,
         patientName: patientName.trim(),
+        patientMobile: patientMobile.trim(),
       };
       setConfirmation(confirmedPayload);
       setMobileScreen('pass');
@@ -395,7 +396,9 @@ export default function PatientBookingHome() {
       setTrackResult(data);
     } catch (err: any) {
       setTrackResult(null);
-      setTrackError(err.message || 'Booking not found. Check your QR token or Chit number.');
+      setTrackError(
+        err.message || 'No booking found for this mobile number. Please check and try again.',
+      );
     } finally {
       setTracking(false);
     }
@@ -696,10 +699,11 @@ export default function PatientBookingHome() {
               <button
                 type="button"
                 onClick={() => {
-                  setTrackQuery(confirmation.qrToken);
+                  const q = confirmation.patientMobile || confirmation.qrToken;
+                  setTrackQuery(q);
                   setActiveTab('track');
                   setMobileScreen('track');
-                  lookupBooking(confirmation.qrToken);
+                  lookupBooking(q);
                 }}
                 className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-[#ccfbf1] px-3 text-xs font-bold text-[#115e59] hover:bg-[#99f6e4]"
               >
@@ -723,13 +727,16 @@ export default function PatientBookingHome() {
 
       <form onSubmit={handleTrack} className="flex flex-col gap-3">
         <label className="flex flex-col gap-1.5 text-[15px] font-semibold text-[#0f172a]">
-          QR token or Chit number
+          Mobile number used to book
           <input
             required
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
             value={trackQuery}
             onChange={(e) => setTrackQuery(e.target.value)}
-            placeholder="e.g. QR-XXXXXX or CH-..."
-            className="min-h-[52px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 font-mono text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none"
+            placeholder="07X XXX XXXX"
+            className="min-h-[52px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none"
           />
         </label>
         <button
