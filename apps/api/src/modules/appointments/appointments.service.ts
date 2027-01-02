@@ -554,10 +554,32 @@ export class AppointmentsService {
       patientsAhead = waitingEntries.length;
     }
 
+    const maskPersonName = (raw: string) => {
+      const parts = String(raw || '').trim().split(/\s+/).filter(Boolean);
+      if (parts.length === 0) return 'Patient';
+      return parts
+        .map((part) => {
+          if (part.length <= 2) return `${part[0]}*`;
+          if (part.length <= 4) return `${part.slice(0, 1)}${'*'.repeat(part.length - 2)}${part.slice(-1)}`;
+          return `${part.slice(0, 2)}${'*'.repeat(Math.min(4, part.length - 3))}${part.slice(-1)}`;
+        })
+        .join(' ');
+    };
+
+    const maskCode = (raw: string) => {
+      const s = String(raw || '').trim();
+      if (s.length <= 4) return '****';
+      return `****${s.slice(-4)}`;
+    };
+
+    // Phone-only lookups mask PII (full name, QR token, chit code, financial breakdown)
+    // so strangers cannot harvest patient details by enumerating mobile numbers.
     return {
-      appointmentId: appointment.id,
-      channelChitNumber: appointment.channelChitNumber,
-      qrToken: appointment.qrToken,
+      appointmentId: isPhoneLike ? undefined : appointment.id,
+      channelChitNumber: isPhoneLike
+        ? maskCode(appointment.channelChitNumber)
+        : appointment.channelChitNumber,
+      qrToken: isPhoneLike ? '' : appointment.qrToken,
       bookingStatus: appointment.status,
       queueNumber: appointment.queueEntry?.queueNumber ?? null,
       queueStatus: appointment.queueEntry?.status ?? null,
@@ -574,16 +596,18 @@ export class AppointmentsService {
       specialty: appointment.session.doctor.specialties[0]?.specialty.name ?? 'Consultant',
       branchName: appointment.branch.name,
       clinicName: appointment.tenant.name,
-      patientName: appointment.patient.fullName,
-      doctorFee: Number(appointment.doctorFee),
-      clinicServiceFee: Number(appointment.clinicServiceFee),
-      discountAmount: Number(appointment.discountAmount),
-      totalPayable,
-      paidAmount,
-      balanceDue,
+      patientName: isPhoneLike
+        ? maskPersonName(appointment.patient.fullName)
+        : appointment.patient.fullName,
+      doctorFee: isPhoneLike ? 0 : Number(appointment.doctorFee),
+      clinicServiceFee: isPhoneLike ? 0 : Number(appointment.clinicServiceFee),
+      discountAmount: isPhoneLike ? 0 : Number(appointment.discountAmount),
+      totalPayable: isPhoneLike ? 0 : totalPayable,
+      paidAmount: isPhoneLike ? 0 : paidAmount,
+      balanceDue: isPhoneLike ? 0 : balanceDue,
       onlinePaymentPolicy: appointment.session.onlinePaymentPolicy,
-      pendingGatewayRef: pendingOnline?.gatewayRef ?? null,
-      pendingOnlineAmount: pendingOnline ? Number(pendingOnline.amount) : 0,
+      pendingGatewayRef: isPhoneLike ? null : pendingOnline?.gatewayRef ?? null,
+      pendingOnlineAmount: isPhoneLike ? 0 : pendingOnline ? Number(pendingOnline.amount) : 0,
       paymentStatus: derivedPaymentStatus,
     };
   }

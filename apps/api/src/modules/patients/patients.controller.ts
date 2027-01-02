@@ -88,6 +88,13 @@ class UpdatePatientDto {
 export class PatientsController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.RECEPTIONIST,
+    RoleCode.CASHIER,
+  )
   @Get()
   async search(@CurrentUser() user: AuthUser, @Query('q') q?: string) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -110,6 +117,13 @@ export class PatientsController {
     });
   }
 
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.RECEPTIONIST,
+    RoleCode.CASHIER,
+  )
   @Get(':id')
   async findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const tenantId = await resolveTenantId(user, this.prisma);

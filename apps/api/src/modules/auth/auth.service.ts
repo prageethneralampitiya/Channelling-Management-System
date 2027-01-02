@@ -38,7 +38,11 @@ export class AuthService {
   ) {}
 
   private get encryptionSecret(): string {
-    return this.configService.get<string>('JWT_SECRET') || 'dev-clinic-cms-secret-change-me';
+    const secret = this.configService.get<string>('JWT_SECRET');
+    if (!secret && process.env.NODE_ENV === 'production') {
+      throw new Error('JWT_SECRET must be configured in production');
+    }
+    return secret || 'dev-clinic-cms-secret-change-me';
   }
 
   private async issueSession(user: any) {

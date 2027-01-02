@@ -66,6 +66,18 @@ export function allocatePaymentSplit(
   return allocations;
 }
 
+function maskPersonName(raw: string): string {
+  const parts = String(raw || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'Patient';
+  return parts
+    .map((part) => {
+      if (part.length <= 2) return `${part[0]}*`;
+      if (part.length <= 4) return `${part.slice(0, 1)}${'*'.repeat(part.length - 2)}${part.slice(-1)}`;
+      return `${part.slice(0, 2)}${'*'.repeat(Math.min(4, part.length - 3))}${part.slice(-1)}`;
+    })
+    .join(' ');
+}
+
 function verifyHmac(payload: string, secret: string, signature?: string): boolean {
   if (!signature) return false;
   const expected = createHmac('sha256', secret).update(payload).digest('hex');
@@ -111,6 +123,8 @@ export class OnlinePaymentsController {
     private readonly queueService: QueueService,
   ) {}
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit(20, 60)
   @Get('session/:appointmentId')
   async getCheckoutSession(@Param('appointmentId') appointmentId: string) {
     const appointment = await this.prisma.appointment.findUnique({
@@ -153,7 +167,7 @@ export class OnlinePaymentsController {
       currency: appointment.tenant.currency || 'LKR',
       branchName: appointment.branch.name,
       doctorName: appointment.session.doctor.fullName,
-      patientName: appointment.patient.fullName,
+      patientName: maskPersonName(appointment.patient.fullName),
       queueNumber: appointment.queueEntry?.queueNumber ?? null,
       totalPayable: Number(appointment.totalPayable),
       paidAmount,
@@ -293,7 +307,14 @@ export class OnlinePaymentsController {
   @Post('confirm')
   async confirm(@Body() dto: ConfirmOnlinePaymentDto) {
     const merchantSecret = process.env.PAYHERE_MERCHANT_SECRET;
-    if (merchantSecret && process.env.ALLOW_SANDBOX_PAYMENTS !== 'true') {
+    const allowSandbox = process.env.ALLOW_SANDBOX_PAYMENTS === 'true';
+    const isProd = process.env.NODE_ENV === 'production';
+
+    if (isProd && !allowSandbox && !merchantSecret) {
+      throw new UnauthorizedException('Online payment gateway is not configured');
+    }
+
+    if (merchantSecret && !allowSandbox) {
       const ref = dto.gatewayRef || '';
       if (!verifyHmac(`${dto.appointmentId}:${ref}`, merchantSecret, dto.signature)) {
         throw new BadRequestException('Invalid payment signature');
@@ -306,6 +327,13 @@ export class OnlinePaymentsController {
   @Post('webhook')
   async webhook(@Body() dto: OnlineWebhookDto) {
     const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET;
+    const allowSandbox = process.env.ALLOW_SANDBOX_PAYMENTS === 'true';
+    const isProd = process.env.NODE_ENV === 'production';
+
+    if (isProd && !allowSandbox && !webhookSecret) {
+      throw new UnauthorizedException('Payment webhook secret is not configured');
+    }
+
     if (webhookSecret) {
       if (!verifyHmac(`${dto.gatewayRef}:${dto.status}`, webhookSecret, dto.signature)) {
         throw new UnauthorizedException('Invalid webhook signature');

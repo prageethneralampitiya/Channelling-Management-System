@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -95,6 +96,14 @@ const FINANCE_ROLES: RoleCode[] = [
 export class AdminController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.RECEPTIONIST,
+    RoleCode.ACCOUNTANT,
+    RoleCode.CASHIER,
+  )
   @Get('overview')
   async getOverview(@CurrentUser() user: AuthUser) {
     const tenantId = await resolveTenantId(user, this.prisma);
@@ -279,9 +288,23 @@ export class AdminController {
   @Get('settings')
   async getSettings(@CurrentUser() user: AuthUser) {
     const tenantId = await resolveTenantId(user, this.prisma);
-    return this.prisma.clinicSetting.findMany({
+    const rows = await this.prisma.clinicSetting.findMany({
       where: { tenantId },
       orderBy: { key: 'asc' },
+    });
+    // Never expose raw third-party API secrets (e.g. SMS gateway apiKey) through generic settings
+    return rows.map((row) => {
+      if (row.key === 'sms.gateway_config' && row.value && typeof row.value === 'object') {
+        const val = row.value as Record<string, any>;
+        return {
+          ...row,
+          value: {
+            ...val,
+            apiKey: val.apiKey ? '••••••••' : '',
+          },
+        };
+      }
+      return row;
     });
   }
 
@@ -290,6 +313,10 @@ export class AdminController {
   async upsertSetting(@CurrentUser() user: AuthUser, @Body() dto: UpsertSettingDto) {
     const tenantId = await resolveTenantId(user, this.prisma);
     const key = dto.key.trim();
+
+    if (key === 'sms.gateway_config') {
+      throw new BadRequestException('SMS gateway settings must be updated via /sms/config');
+    }
 
     const setting = await this.prisma.clinicSetting.upsert({
       where: { tenantId_key: { tenantId, key } },

@@ -298,7 +298,11 @@ function DoctorPortalContent() {
   }, [sessionId]);
 
   useEffect(() => {
-    const socket = io(WS_BASE, { transports: ['websocket', 'polling'] });
+    const token = typeof window !== 'undefined' ? localStorage.getItem('cms_token') : null;
+    const socket = io(WS_BASE, {
+      transports: ['websocket', 'polling'],
+      ...(token ? { auth: { token } } : {}),
+    });
     socketRef.current = socket;
 
     socket.on('connect', () => {

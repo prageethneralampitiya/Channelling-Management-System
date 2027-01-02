@@ -798,10 +798,16 @@ export default function PatientBookingHome() {
             </div>
           )}
 
-          <div className="flex flex-col items-center gap-1.5 border-t border-[#f1f5f9] pt-3">
-            <QrSvg token={trackResult.qrToken} size={120} />
-            <div className="font-mono text-xs font-bold text-[#334155]">{trackResult.qrToken}</div>
-          </div>
+          {trackResult.qrToken ? (
+            <div className="flex flex-col items-center gap-1.5 border-t border-[#f1f5f9] pt-3">
+              <QrSvg token={trackResult.qrToken} size={120} />
+              <div className="font-mono text-xs font-bold text-[#334155]">{trackResult.qrToken}</div>
+            </div>
+          ) : (
+            <div className="border-t border-[#f1f5f9] pt-2.5 text-center text-[11px] text-[#64748b]">
+              Personal details &amp; QR pass are masked for mobile lookup to protect patient privacy. Show your SMS chit at reception.
+            </div>
+          )}
         </div>
       )}
     </div>

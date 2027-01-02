@@ -93,7 +93,11 @@ export class SmsService {
   constructor(private readonly prisma: PrismaService) {}
 
   private getOtpSecret(): string {
-    return process.env.JWT_SECRET || process.env.OTP_SECRET || 'cms-otp-fallback-secret-change-me';
+    const secret = process.env.JWT_SECRET || process.env.OTP_SECRET;
+    if (!secret && process.env.NODE_ENV === 'production') {
+      throw new Error('JWT_SECRET or OTP_SECRET must be configured in production');
+    }
+    return secret || 'cms-otp-fallback-secret-change-me';
   }
 
   private defaultConfigFromEnv(): SmsGatewayConfig {

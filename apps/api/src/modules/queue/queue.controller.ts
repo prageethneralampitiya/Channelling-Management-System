@@ -43,6 +43,13 @@ export class QueueController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    RoleCode.SUPER_ADMIN,
+    RoleCode.CLINIC_OWNER,
+    RoleCode.BRANCH_MANAGER,
+    RoleCode.RECEPTIONIST,
+    RoleCode.DOCTOR,
+  )
   @Get('session/:sessionId')
   async getSessionQueue(@CurrentUser() user: AuthUser, @Param('sessionId') sessionId: string) {
     const tenantId = await resolveTenantId(user, this.prisma);
