@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import QRCode from 'qrcode';
-import { AlertCircle, Printer } from 'lucide-react';
+import { Printer } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
 interface PublicSession {
@@ -17,7 +17,7 @@ interface PublicSession {
   delayMinutes?: number;
   onlinePaymentPolicy?: 'PAY_AT_RECEPTION' | 'DEPOSIT' | 'FULL_PAYMENT';
   status: string;
-  branch: { id: string; name: string; code: string };
+  branch: { id: string; name: string; code: string; address?: string; phone?: string };
   doctor: {
     id: string;
     fullName: string;
@@ -30,7 +30,7 @@ interface PublicSession {
 }
 
 interface LookupResult {
-  appointmentId: string;
+  appointmentId?: string;
   channelChitNumber: string;
   qrToken: string;
   bookingStatus: string;
@@ -54,10 +54,6 @@ interface LookupResult {
   totalPayable: number;
   paidAmount: number;
   balanceDue: number;
-  onlinePaymentPolicy?: 'PAY_AT_RECEPTION' | 'DEPOSIT' | 'FULL_PAYMENT';
-  requiresOnlinePayment?: boolean;
-  requiredOnlineAmount?: number;
-  gatewayRef?: string | null;
   paymentStatus: string;
 }
 
@@ -70,7 +66,7 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function QrSvg({ token, size = 156 }: { token: string; size?: number }) {
+function QrSvg({ token, size = 148 }: { token: string; size?: number }) {
   const [svg, setSvg] = useState('');
 
   useEffect(() => {
@@ -83,8 +79,14 @@ function QrSvg({ token, size = 156 }: { token: string; size?: number }) {
   if (!svg) return null;
   return (
     <div
-      className="mx-auto inline-block rounded-xl bg-white p-1.5"
-      style={{ width: size + 12, height: size + 12 }}
+      style={{
+        display: 'inline-block',
+        background: '#ffffff',
+        padding: 6,
+        borderRadius: 12,
+        width: size + 12,
+        height: size + 12,
+      }}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );
@@ -122,22 +124,17 @@ function padQueue(n: number | null | undefined): string {
 }
 
 export default function PatientBookingHome() {
-  // Desktop top-level tab ('book' | 'track') & Mobile 4-screen flow ('home' | 'form' | 'pass' | 'track')
-  const [activeTab, setActiveTab] = useState<'book' | 'track'>('book');
-  const [mobileScreen, setMobileScreen] = useState<'home' | 'form' | 'pass' | 'track'>('home');
-
-  // Dynamic clinic branding (Site Name & Logo)
+  // Dynamic clinic branding
   const [siteName, setSiteName] = useState('Sethsa Channeling Center');
   const [siteLogo, setSiteLogo] = useState('');
 
   // Live sessions
   const [sessions, setSessions] = useState<PublicSession[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
   const [selectedDayIso, setSelectedDayIso] = useState<string>(() => toLocalIsoDate(new Date()));
   const [selectedSession, setSelectedSession] = useState<PublicSession | null>(null);
 
-  // Patient booking form + 2-step OTP
+  // Patient booking form + OTP
   const [patientName, setPatientName] = useState('');
   const [patientMobile, setPatientMobile] = useState('');
   const [patientAge, setPatientAge] = useState('');
@@ -149,42 +146,41 @@ export default function PatientBookingHome() {
   const [otpDemoCode, setOtpDemoCode] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
   const [confirmation, setConfirmation] = useState<any>(null);
-  const [error, setError] = useState('');
-
-  // Online sandbox payment
-  const [cardLast4, setCardLast4] = useState('4242');
-  const [payingOnline, setPayingOnline] = useState(false);
-  const [payError, setPayError] = useState('');
+  const [message, setMessage] = useState('');
 
   // Live tracking
+  const [showTracker, setShowTracker] = useState(false);
   const [trackQuery, setTrackQuery] = useState('');
   const [trackResult, setTrackResult] = useState<LookupResult | null>(null);
   const [tracking, setTracking] = useState(false);
   const [trackError, setTrackError] = useState('');
 
+  // Animated stats counter (exact IntersectionObserver cubic ease-out from design)
+  const [statsProgress, setStatsProgress] = useState(1);
+  const statsContainerRef = useRef<HTMLElement | null>(null);
+  const statsCountedRef = useRef(false);
+
   const next6Days = useMemo(() => {
+    const out: { iso: string; label: string; isToday: boolean }[] = [];
     const base = new Date();
-    base.setHours(0, 0, 0, 0);
-    return Array.from({ length: 6 }, (_, i) => {
-      const d = new Date(base);
-      d.setDate(base.getDate() + i);
-      const iso = toLocalIsoDate(d);
-      const weekday = d.toLocaleDateString('en-US', { weekday: 'short' });
+    base.setHours(12, 0, 0, 0);
+    for (let i = 0; i < 6; i++) {
+      const d = new Date(base.getTime() + i * 86_400_000);
       const dayNum = d.getDate();
-      return {
-        iso,
-        dayNum,
-        top: i === 0 ? 'Today' : weekday,
-        desktopLabel: i === 0 ? `Today, ${dayNum}` : `${weekday} ${dayNum}`,
+      const dow = d.toLocaleDateString('en-US', { weekday: 'short' });
+      out.push({
+        iso: toLocalIsoDate(d),
+        label: i === 0 ? `Today, ${dayNum}` : `${dow} ${dayNum}`,
         isToday: i === 0,
-      };
-    });
+      });
+    }
+    return out;
   }, []);
 
   async function fetchSessions() {
     try {
-      const data = await apiFetch<PublicSession[]>('/sessions/public');
-      setSessions(data);
+      const data = await apiFetch<PublicSession[]>('/schedules/public');
+      setSessions(Array.isArray(data) ? data : []);
     } catch {
       setSessions([]);
     } finally {
@@ -195,79 +191,125 @@ export default function PatientBookingHome() {
   useEffect(() => {
     fetchSessions();
     try {
-      const raw = window.localStorage.getItem('cms_site_branding_v1');
-      if (raw) {
-        const b = JSON.parse(raw);
-        if (b?.siteName) setSiteName(b.siteName);
-        if (b?.faviconDataUrl) setSiteLogo(b.faviconDataUrl);
+      const cached = window.localStorage.getItem('cms_site_branding_v1');
+      if (cached) {
+        const b = JSON.parse(cached);
+        if (b?.siteName?.trim()) setSiteName(b.siteName.trim());
+        if (b?.faviconDataUrl?.trim()) setSiteLogo(b.faviconDataUrl.trim());
       }
     } catch {
       // ignore
     }
     apiFetch<{ siteName?: string; faviconDataUrl?: string }>('/branding/public')
       .then((b) => {
-        if (b?.siteName) setSiteName(b.siteName);
-        if (b?.faviconDataUrl) setSiteLogo(b.faviconDataUrl);
+        if (b?.siteName?.trim()) setSiteName(b.siteName.trim());
+        if (b?.faviconDataUrl?.trim()) setSiteLogo(b.faviconDataUrl.trim());
       })
       .catch(() => {});
   }, []);
 
-  // Reset OTP when switching session
-  useEffect(() => {
-    setOtpToken('');
-    setOtpCode('');
-    setOtpSentTo('');
-    setOtpDemoCode('');
-    setError('');
-  }, [selectedSession?.id]);
-
-  // Resend OTP cooldown
   useEffect(() => {
     if (otpCooldown <= 0) return;
-    const t = window.setTimeout(() => setOtpCooldown((s) => Math.max(0, s - 1)), 1000);
-    return () => window.clearTimeout(t);
+    const t = setInterval(() => setOtpCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(t);
   }, [otpCooldown]);
 
+  useEffect(() => {
+    const el = statsContainerRef.current;
+    if (!el || statsCountedRef.current || typeof window === 'undefined' || !window.IntersectionObserver) {
+      return;
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let frame = 0;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        observer.disconnect();
+        statsCountedRef.current = true;
+        let start: number | undefined;
+        const tick = (now: number) => {
+          if (start === undefined) start = now;
+          const t = Math.min((now - start) / 1800, 1);
+          setStatsProgress(1 - Math.pow(1 - t, 3));
+          if (t < 1) frame = requestAnimationFrame(tick);
+        };
+        setStatsProgress(0);
+        frame = requestAnimationFrame(tick);
+      },
+      { threshold: 0.4 },
+    );
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  // Filter out sessions 20+ mins after end time
   const activeSessions = useMemo(() => {
     const nowMs = Date.now();
     return sessions.filter((s) => {
-      if (s.sessionEndTime) {
-        const cutoffMs = new Date(s.sessionEndTime).getTime() + 20 * 60 * 1000;
-        if (!Number.isNaN(cutoffMs) && nowMs > cutoffMs) return false;
-      }
-      return true;
+      const endIso = s.sessionEndTime || s.expectedStartTime;
+      const endMs = new Date(endIso).getTime();
+      if (Number.isNaN(endMs)) return true;
+      return nowMs <= endMs + 20 * 60_000;
     });
   }, [sessions]);
 
-  const filteredSessions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return activeSessions.filter((s) => {
-      if (getSessionIsoDate(s) !== selectedDayIso) return false;
-      if (!q) return true;
-      const specialties = s.doctor.specialties.map((sp) => sp.specialty.name).join(' ').toLowerCase();
-      return (
-        s.doctor.fullName.toLowerCase().includes(q) ||
-        specialties.includes(q) ||
-        s.label.toLowerCase().includes(q)
-      );
-    });
-  }, [activeSessions, selectedDayIso, searchQuery]);
+  const daySessions = useMemo(() => {
+    return activeSessions.filter((s) => getSessionIsoDate(s) === selectedDayIso);
+  }, [activeSessions, selectedDayIso]);
+
+  // Unique doctors for "Doctors you can channel" section
+  const doctorsDirectory = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        fullName: string;
+        specialty: string;
+        sessionDays: string[];
+        firstSession: PublicSession;
+      }
+    >();
+    for (const s of activeSessions) {
+      const existing = map.get(s.doctor.id);
+      const dayLabel = formatDayShort(getSessionIsoDate(s));
+      if (!existing) {
+        map.set(s.doctor.id, {
+          id: s.doctor.id,
+          fullName: s.doctor.fullName,
+          specialty: s.doctor.specialties?.[0]?.specialty?.name || 'Consultant Physician',
+          sessionDays: [dayLabel],
+          firstSession: s,
+        });
+      } else if (!existing.sessionDays.includes(dayLabel)) {
+        existing.sessionDays.push(dayLabel);
+      }
+    }
+    return Array.from(map.values());
+  }, [activeSessions]);
+
+  const primaryBranch = activeSessions[0]?.branch;
+  const clinicAddress = primaryBranch?.address || 'Near Bus Stand, Kalawana';
+  const clinicPhone = primaryBranch?.phone || '045 22 55 005';
+  const clinicEmail = 'info@sethsaclinic.lk';
 
   async function handleSendOtp() {
     if (!selectedSession) {
-      setError('Please select a doctor session first.');
+      setMessage('Please select a doctor session first.');
       return;
     }
     if (!patientName.trim()) {
-      setError('Please enter patient name.');
+      setMessage('Please enter the patient name.');
       return;
     }
-    if (!patientMobile.trim() || patientMobile.replace(/\D/g, '').length < 9) {
-      setError('Please enter a valid mobile number (e.g. 077 123 4567).');
+    if (!/^07\d{8}$/.test(patientMobile.replace(/\s/g, ''))) {
+      setMessage('Please enter a 10-digit mobile number starting with 07.');
       return;
     }
     setSendingOtp(true);
-    setError('');
+    setMessage('');
     try {
       const res = await apiFetch<{
         otpToken: string;
@@ -287,17 +329,25 @@ export default function PatientBookingHome() {
       setOtpDemoCode(res.demoOtp || '');
       setOtpCode('');
       setOtpCooldown(45);
+      setMessage(`Enter the 6-digit OTP sent to ${res.maskedMobile}.`);
     } catch (err: any) {
-      setError(err.message || 'Could not send OTP code');
+      setMessage(err.message || 'Could not send OTP code.');
     } finally {
       setSendingOtp(false);
     }
   }
 
-  async function handleBook(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleConfirm() {
     if (!selectedSession) {
-      setError('Please select a doctor session first.');
+      setMessage('Please select a doctor session first.');
+      return;
+    }
+    if (!patientName.trim()) {
+      setMessage('Please enter the patient name.');
+      return;
+    }
+    if (!/^07\d{8}$/.test(patientMobile.replace(/\s/g, ''))) {
+      setMessage('Please enter a 10-digit mobile number starting with 07.');
       return;
     }
     if (!otpToken) {
@@ -305,11 +355,12 @@ export default function PatientBookingHome() {
       return;
     }
     if (otpCode.trim().length < 6) {
-      setError('Please enter the 6-digit OTP code sent to your mobile.');
+      setMessage('Please enter the 6-digit OTP code sent to your mobile.');
       return;
     }
+
     setSubmitting(true);
-    setError('');
+    setMessage('');
     try {
       const res = await apiFetch('/appointments/public/book', {
         method: 'POST',
@@ -321,7 +372,7 @@ export default function PatientBookingHome() {
           otpCode: otpCode.trim(),
         }),
       });
-      const confirmedPayload = {
+      setConfirmation({
         ...res,
         doctorName: selectedSession.doctor.fullName,
         sessionLabel: selectedSession.label,
@@ -329,9 +380,7 @@ export default function PatientBookingHome() {
         expectedStartTime: selectedSession.expectedStartTime,
         patientName: patientName.trim(),
         patientMobile: patientMobile.trim(),
-      };
-      setConfirmation(confirmedPayload);
-      setMobileScreen('pass');
+      });
       setPatientName('');
       setPatientMobile('');
       setPatientAge('');
@@ -339,53 +388,18 @@ export default function PatientBookingHome() {
       setOtpCode('');
       setOtpSentTo('');
       setOtpDemoCode('');
+      setMessage('');
       fetchSessions();
     } catch (err: any) {
-      setError(err.message || 'Could not complete booking');
+      setMessage(err.message || 'Could not complete booking.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleOnlinePay(
-    appointmentId: string,
-    gatewayRef: string,
-    target: 'confirm' | 'track',
-  ) {
-    setPayingOnline(true);
-    setPayError('');
-    try {
-      const res = await apiFetch('/payments/public/online-pay', {
-        method: 'POST',
-        body: JSON.stringify({
-          appointmentId,
-          gatewayRef,
-          cardLast4: cardLast4.replace(/\D/g, '').slice(-4) || '4242',
-        }),
-      });
-      if (target === 'confirm' && confirmation) {
-        setConfirmation({
-          ...confirmation,
-          bookingStatus: res.bookingStatus,
-          paymentStatus: res.paymentStatus,
-          paidAmount: res.paidAmount,
-          balanceDue: res.balanceDue,
-          requiresOnlinePayment: false,
-          requiredOnlineAmount: 0,
-        });
-      }
-      if (target === 'track' && trackQuery.trim()) {
-        await lookupBooking(trackQuery.trim());
-      }
-    } catch (err: any) {
-      setPayError(err.message || 'Online payment failed');
-    } finally {
-      setPayingOnline(false);
-    }
-  }
-
-  async function lookupBooking(queryText: string) {
-    const q = queryText.trim();
+  async function handleTrackLookup(e: React.FormEvent) {
+    e.preventDefault();
+    const q = trackQuery.trim();
     if (!q) return;
     setTracking(true);
     setTrackError('');
@@ -404,11 +418,6 @@ export default function PatientBookingHome() {
     }
   }
 
-  function handleTrack(e: React.FormEvent) {
-    e.preventDefault();
-    lookupBooking(trackQuery);
-  }
-
   function printPass(pass: {
     qrToken: string;
     queueNumber: number | null;
@@ -425,9 +434,9 @@ export default function PatientBookingHome() {
 <head>
   <title>Arrival Pass - ${escapeHtml(pass.channelChitNumber)}</title>
   <style>
-    body { font-family: system-ui, sans-serif; padding: 24px; text-align: center; color: #0f172a; }
-    .card { border: 2px dashed #0f766e; border-radius: 16px; padding: 20px; max-width: 320px; margin: 0 auto; }
-    .q { font-size: 56px; font-weight: 800; color: #0f766e; margin: 8px 0; line-height: 1; }
+    body { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; padding: 24px; text-align: center; color: #12302d; }
+    .card { border: 2px dashed #0f766e; border-radius: 18px; padding: 20px; max-width: 320px; margin: 0 auto; }
+    .q { font-size: 56px; font-weight: 700; color: #0f766e; margin: 8px 0; line-height: 1; }
     .meta { font-size: 13px; margin: 4px 0; }
     .token { font-family: monospace; font-weight: 700; font-size: 14px; margin-top: 6px; }
     .qr { margin: 14px auto; display: flex; justify-content: center; }
@@ -441,10 +450,10 @@ export default function PatientBookingHome() {
     <p class="meta"><strong>${escapeHtml(pass.doctorName)}</strong></p>
     <p class="meta">Patient: ${escapeHtml(pass.patientName)}</p>
     <p class="meta">Chit Ref: ${escapeHtml(pass.channelChitNumber)}</p>
-    <p class="meta">Total Payable: LKR ${pass.totalPayable.toLocaleString()}</p>
+    <p class="meta">Total Payable: LKR ${Number(pass.totalPayable || 0).toLocaleString()}</p>
     <div class="qr">${svg}</div>
     <div class="token">${escapeHtml(pass.qrToken)}</div>
-    <p style="font-size:11px;color:#475569;">Please show this QR at reception when you arrive.</p>
+    <p style="font-size:11px;color:#47625e;">Please show this QR at reception when you arrive.</p>
   </div>
   <script>window.onload = function(){ window.focus(); window.print(); };</script>
 </body>
@@ -453,751 +462,1201 @@ export default function PatientBookingHome() {
     });
   }
 
-  const clinicInitial = (siteName.trim()[0] || 'S').toUpperCase();
-  const selectedTotal = selectedSession
-    ? Number(selectedSession.doctor.defaultDoctorFee) +
-      Number(selectedSession.doctor.defaultClinicFee)
-    : 0;
-
-  // Shared Patient Details Form JSX (used in Desktop Right Panel AND Mobile Screen 2)
-  const renderPatientForm = (isMobileForm: boolean) => (
-    <form onSubmit={handleBook} className="flex flex-col gap-3.5">
-      {selectedSession ? (
-        <div className="flex items-start justify-between gap-2 rounded-xl bg-[#ecfdf5] px-3.5 py-3 text-[15px] text-[#0f172a]">
-          <div className="min-w-0">
-            <div className="font-bold">{selectedSession.doctor.fullName}</div>
-            <div className="text-[13px] text-[#334155]">
-              {getSessionIsoDate(selectedSession) === toLocalIsoDate(new Date()) ? 'Today, ' : ''}
-              {formatDayShort(getSessionIsoDate(selectedSession))} ·{' '}
-              {formatTimeShort(selectedSession.expectedStartTime)}
-            </div>
-          </div>
-          {!isMobileForm && (
-            <button
-              type="button"
-              onClick={() => setSelectedSession(null)}
-              className="shrink-0 rounded-lg border border-[#cbd5e1] bg-white px-2.5 py-1 text-xs font-semibold text-[#334155] hover:bg-slate-50"
-            >
-              Clear
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="rounded-xl border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-3.5 py-4 text-sm text-[#475569]">
-          Select a doctor session from the left to enter patient details and get your queue number.
-        </div>
-      )}
-
-      <label className="flex flex-col gap-1.5 text-[15px] font-semibold text-[#0f172a]">
-        Patient name
-        <input
-          required
-          autoComplete="name"
-          disabled={!selectedSession}
-          value={patientName}
-          onChange={(e) => setPatientName(e.target.value)}
-          placeholder="Full name"
-          className="min-h-[48px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none disabled:bg-slate-100 lg:min-h-[48px]"
-        />
-      </label>
-
-      <label className="flex flex-col gap-1.5 text-[15px] font-semibold text-[#0f172a]">
-        Mobile number
-        <input
-          required
-          type="tel"
-          inputMode="tel"
-          autoComplete="tel"
-          disabled={!selectedSession || Boolean(otpToken)}
-          value={patientMobile}
-          onChange={(e) => setPatientMobile(e.target.value)}
-          placeholder="07X XXX XXXX"
-          className="min-h-[48px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none disabled:bg-slate-100"
-        />
-      </label>
-
-      <label className="flex flex-col gap-1.5 text-[15px] font-semibold text-[#0f172a]">
-        Age <span className="text-xs font-normal text-[#64748b]">(optional)</span>
-        <input
-          inputMode="numeric"
-          disabled={!selectedSession}
-          value={patientAge}
-          onChange={(e) => setPatientAge(e.target.value.replace(/\D/g, '').slice(0, 3))}
-          placeholder="Years"
-          className="min-h-[48px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none disabled:bg-slate-100"
-        />
-      </label>
-
-      {otpToken && (
-        <div className="space-y-2 rounded-xl border border-[#0f766e]/30 bg-[#ecfdf5] p-3.5">
-          <div className="text-xs font-bold text-[#115e59]">
-            Enter 6-digit OTP sent to {otpSentTo}
-          </div>
-          {otpDemoCode && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
-              Demo OTP Code:{' '}
-              <strong className="font-mono tracking-widest">{otpDemoCode}</strong>
-            </div>
-          )}
-          <input
-            required
-            inputMode="numeric"
-            maxLength={6}
-            value={otpCode}
-            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            placeholder="000000"
-            className="min-h-[48px] w-full rounded-[10px] border border-[#0f766e] bg-white px-3 text-center font-mono text-lg font-bold tracking-[0.35em] text-[#0f172a] focus:outline-none"
-          />
-          <div className="flex items-center justify-between text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setOtpToken('');
-                setOtpCode('');
-                setOtpDemoCode('');
-              }}
-              className="font-semibold text-[#475569] hover:underline"
-            >
-              Change number
-            </button>
-            <button
-              type="button"
-              disabled={otpCooldown > 0 || sendingOtp}
-              onClick={() => void handleSendOtp()}
-              className="font-semibold text-[#0f766e] hover:underline disabled:text-slate-400"
-            >
-              {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {error && (
-        <p className="flex items-center gap-1.5 text-xs font-semibold text-rose-600">
-          <AlertCircle className="h-4 w-4 shrink-0" /> {error}
-        </p>
-      )}
-
-      <button
-        type="submit"
-        disabled={!selectedSession || submitting || sendingOtp}
-        className="min-h-[52px] w-full rounded-[12px] bg-[#0f766e] px-4 text-[16px] font-bold text-white transition hover:bg-[#115e59] active:scale-[0.99] disabled:opacity-50"
-      >
-        {!otpToken
-          ? sendingOtp
-            ? 'Sending OTP...'
-            : 'Confirm and get queue number'
-          : submitting
-            ? 'Confirming...'
-            : 'Verify OTP & get queue number'}
-      </button>
-
-      {selectedSession && (
-        <div className="text-center text-[14px] text-[#475569]">
-          {selectedSession.onlinePaymentPolicy === 'FULL_PAYMENT'
-            ? `Online full payment: LKR ${selectedTotal.toLocaleString()}`
-            : selectedSession.onlinePaymentPolicy === 'DEPOSIT'
-              ? `Online deposit required. Total LKR ${selectedTotal.toLocaleString()}.`
-              : `Pay LKR ${selectedTotal.toLocaleString()} at reception.`}
-        </div>
-      )}
-    </form>
-  );
-
-  // Shared Queue Pass Confirmation Card
-  const renderQueuePass = () => {
-    if (!confirmation) return null;
-    const passDateIso = confirmation.sessionDate
-      ? String(confirmation.sessionDate).slice(0, 10)
-      : toLocalIsoDate(new Date());
-    return (
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[22px] font-bold text-[#115e59]">Booking confirmed</h2>
-          <button
-            type="button"
-            onClick={() => {
-              setConfirmation(null);
-              setMobileScreen('home');
-            }}
-            className="rounded-lg border border-[#cbd5e1] bg-white px-2.5 py-1 text-xs font-semibold text-[#334155] hover:bg-slate-50"
-          >
-            Book another
-          </button>
-        </div>
-
-        <div className="flex flex-col items-center gap-3 rounded-[16px] border border-[#e2e8f0] bg-white p-5 text-center">
-          <div className="text-[14px] text-[#475569]">Your queue number</div>
-          <div className="text-[72px] font-extrabold leading-none text-[#0f766e]">
-            {padQueue(confirmation.queueNumber)}
-          </div>
-
-          {confirmation.requiresOnlinePayment ? (
-            <div className="w-full space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-left">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-700">
-                  {confirmation.onlinePaymentPolicy === 'DEPOSIT'
-                    ? 'Online Deposit Due Now'
-                    : 'Online Full Payment Due Now'}
-                </span>
-                <span className="text-base font-bold text-indigo-700">
-                  LKR {Number(confirmation.requiredOnlineAmount || 0).toLocaleString()}
-                </span>
-              </div>
-              <input
-                value={cardLast4}
-                onChange={(e) => setCardLast4(e.target.value)}
-                maxLength={4}
-                placeholder="Card last 4"
-                className="w-32 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs"
-              />
-              {payError && <p className="text-xs font-semibold text-rose-600">{payError}</p>}
-              <button
-                type="button"
-                disabled={payingOnline}
-                onClick={() =>
-                  handleOnlinePay(confirmation.appointmentId, confirmation.gatewayRef, 'confirm')
-                }
-                className="min-h-[44px] w-full rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {payingOnline
-                  ? 'Processing...'
-                  : `Pay LKR ${Number(confirmation.requiredOnlineAmount || 0).toLocaleString()} Now`}
-              </button>
-            </div>
-          ) : (
-            <>
-              <QrSvg token={confirmation.qrToken} size={156} />
-              <div className="font-mono text-xs font-bold text-[#334155]">
-                {confirmation.qrToken}
-              </div>
-            </>
-          )}
-
-          <div className="text-[15px] leading-relaxed text-[#0f172a]">
-            <strong>{confirmation.doctorName}</strong>
-            <br />
-            {formatDayShort(passDateIso)}
-            {confirmation.expectedStartTime
-              ? ` · ${formatTimeShort(confirmation.expectedStartTime)}`
-              : ''}
-            <br />
-            <span className="text-[#475569]">
-              Pay LKR {Number(confirmation.totalPayable || 0).toLocaleString()} at reception
-            </span>
-          </div>
-
-          {!confirmation.requiresOnlinePayment && (
-            <div className="mt-1 flex w-full flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => printPass(confirmation)}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0f172a] px-3 text-xs font-bold text-white hover:bg-slate-800"
-              >
-                <Printer className="h-4 w-4" /> Print QR pass
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const q = confirmation.patientMobile || confirmation.qrToken;
-                  setTrackQuery(q);
-                  setActiveTab('track');
-                  setMobileScreen('track');
-                  lookupBooking(q);
-                }}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-[#ccfbf1] px-3 text-xs font-bold text-[#115e59] hover:bg-[#99f6e4]"
-              >
-                Track live queue
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="text-center text-[14px] text-[#334155]">
-          Take a screenshot and show it when you arrive.
-        </div>
-      </div>
-    );
-  };
-
-  // Shared Track My Booking View
-  const renderTrackView = () => (
-    <div className="mx-auto flex w-full max-w-[540px] flex-col gap-4">
-      <h1 className="text-[24px] font-bold text-[#0f172a] lg:text-[30px]">Track my booking</h1>
-
-      <form onSubmit={handleTrack} className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1.5 text-[15px] font-semibold text-[#0f172a]">
-          Mobile number used to book
-          <input
-            required
-            type="tel"
-            inputMode="tel"
-            autoComplete="tel"
-            value={trackQuery}
-            onChange={(e) => setTrackQuery(e.target.value)}
-            placeholder="07X XXX XXXX"
-            className="min-h-[52px] rounded-[12px] border border-[#94a3b8] bg-white px-3.5 text-[16px] font-normal text-[#0f172a] focus:border-[#0f766e] focus:outline-none"
-          />
-        </label>
-        <button
-          type="submit"
-          disabled={tracking}
-          className="min-h-[52px] rounded-[12px] bg-[#0f766e] text-[17px] font-bold text-white transition hover:bg-[#115e59] disabled:opacity-50"
-        >
-          {tracking ? 'Checking...' : 'Check my place'}
-        </button>
-        {trackError && (
-          <p className="flex items-center gap-1.5 text-xs font-semibold text-rose-600">
-            <AlertCircle className="h-4 w-4 shrink-0" /> {trackError}
-          </p>
-        )}
-      </form>
-
-      {trackResult && (
-        <div className="flex flex-col gap-3.5 rounded-[16px] border border-[#e2e8f0] bg-white p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <div className="text-lg font-bold text-[#0f172a]">{trackResult.doctorName}</div>
-              <div className="text-xs text-[#475569]">
-                {trackResult.patientName} · {trackResult.sessionLabel}
-              </div>
-            </div>
-            <span className="rounded-full bg-[#ecfdf5] px-2.5 py-1 text-xs font-bold text-[#115e59]">
-              {trackResult.queueStatus || trackResult.bookingStatus}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-[12px] bg-[#f1f5f9] p-3.5">
-              <div className="text-[13px] text-[#334155]">Now seeing</div>
-              <div className="mt-1 text-[36px] font-extrabold leading-none text-[#0f172a]">
-                {padQueue(trackResult.currentQueueNumber)}
-              </div>
-            </div>
-            <div className="rounded-[12px] bg-[#ecfdf5] p-3.5">
-              <div className="text-[13px] text-[#334155]">Your number</div>
-              <div className="mt-1 text-[36px] font-extrabold leading-none text-[#0f766e]">
-                {padQueue(trackResult.queueNumber)}
-              </div>
-            </div>
-          </div>
-
-          <div className="text-[15px] text-[#0f172a]">
-            <strong>
-              {trackResult.patientsAhead}{' '}
-              {trackResult.patientsAhead === 1 ? 'number' : 'numbers'} to go.
-            </strong>{' '}
-            {trackResult.estimatedTime
-              ? `Estimated time ${formatTimeShort(trackResult.estimatedTime)}.`
-              : ''}
-          </div>
-
-          {trackResult.delayMinutes > 0 && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-              Session delayed by approximately {trackResult.delayMinutes} minutes.
-            </div>
-          )}
-
-          {trackResult.qrToken ? (
-            <div className="flex flex-col items-center gap-1.5 border-t border-[#f1f5f9] pt-3">
-              <QrSvg token={trackResult.qrToken} size={120} />
-              <div className="font-mono text-xs font-bold text-[#334155]">{trackResult.qrToken}</div>
-            </div>
-          ) : (
-            <div className="border-t border-[#f1f5f9] pt-2.5 text-center text-[11px] text-[#64748b]">
-              Personal details &amp; QR pass are masked for mobile lookup to protect patient privacy. Show your SMS chit at reception.
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+  const doctorCount = Math.round(Math.max(10, doctorsDirectory.length) * statsProgress);
+  const patientCount = Math.round(500 * statsProgress);
+  const currentYear = new Date().getFullYear();
 
   return (
-    <div className="min-h-screen bg-[#f4f7f7] text-[#0f172a]">
-      {/* ===== HEADER (Matches Sethsa Redesign for Mobile & Desktop) ===== */}
-      <header className="sticky top-0 z-30 border-b border-[#e2e8f0] bg-white">
-        <div className="mx-auto flex max-w-[1100px] items-center gap-2.5 px-4 py-2.5 lg:gap-4 lg:px-6 lg:py-3.5">
-          {/* Logo Badge */}
+    <>
+      <style>{`
+        .sethsa-landing a { color: #0b5f58; }
+        .sethsa-landing a:hover { color: #083f3a; }
+        .sethsa-landing button, .sethsa-landing input { font-family: inherit; }
+        @media (max-width: 600px) {
+          .sethsa-landing .top { position: sticky; top: 0; z-index: 20; }
+          .sethsa-landing .top-row { padding: 10px 16px !important; }
+          .sethsa-landing .brand { font-size: 17px !important; }
+          .sethsa-landing .nav-extra { display: none !important; }
+          .sethsa-landing .hero-wrap { padding: 24px 12px 32px !important; gap: 20px !important; }
+          .sethsa-landing .hero-text { padding-top: 0 !important; gap: 12px !important; flex-basis: 100% !important; }
+          .sethsa-landing .hero-title { font-size: 34px !important; }
+          .sethsa-landing .hero-art { display: none !important; }
+          .sethsa-landing #book { padding: 18px !important; border-radius: 22px !important; flex-basis: 100% !important; }
+          .sethsa-landing .stats { grid-template-columns: 1fr 1fr !important; padding: 28px 16px !important; gap: 12px !important; }
+          .sethsa-landing .stat-num { font-size: 40px !important; }
+          .sethsa-landing #doctors { padding: 40px 16px 0 !important; }
+          .sethsa-landing .doc-grid { grid-template-columns: 1fr 1fr !important; gap: 12px !important; }
+          .sethsa-landing .doc-card { padding: 12px !important; min-width: 0; overflow-wrap: anywhere; }
+          .sethsa-landing #how { padding: 40px 16px !important; }
+          .sethsa-landing .extra { padding: 0 16px 40px !important; grid-template-columns: 1fr !important; }
+        }
+      `}</style>
+
+      <div
+        className="sethsa-landing"
+        style={{
+          background: '#f3f8f6',
+          color: '#12302d',
+          fontFamily: "'Plus Jakarta Sans', sans-serif",
+          lineHeight: 1.55,
+          minHeight: '100vh',
+        }}
+      >
+        {/* ===== HEADER ===== */}
+        <header className="top" style={{ background: '#ffffff', borderBottom: '1px solid #dceae6' }}>
           <div
-            aria-hidden="true"
-            className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-[#0f766e] text-base font-bold text-white"
+            className="top-row"
+            style={{
+              maxWidth: 1160,
+              margin: '0 auto',
+              padding: '18px 24px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 12,
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
           >
-            {siteLogo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={siteLogo}
-                alt={siteName}
-                className="h-7 w-7 rounded-md bg-white object-contain p-0.5"
-              />
-            ) : (
-              clinicInitial
-            )}
-          </div>
-
-          {/* Site Name */}
-          <div className="min-w-0 flex-1 truncate text-[16px] font-bold text-[#0f172a] lg:text-[20px]">
-            {siteName}
-          </div>
-
-          {/* Desktop Navigation */}
-          <div className="hidden items-center gap-2 lg:flex">
-            <button
-              type="button"
-              onClick={() => setActiveTab('book')}
-              className={`min-h-[44px] rounded-[10px] px-4 text-[15px] font-bold transition ${
-                activeTab === 'book'
-                  ? 'bg-[#ccfbf1] text-[#115e59]'
-                  : 'bg-transparent text-[#115e59] hover:bg-[#ecfdf5]'
-              }`}
-            >
-              Book
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('track')}
-              className={`min-h-[44px] rounded-[10px] px-4 text-[15px] font-bold transition ${
-                activeTab === 'track'
-                  ? 'bg-[#ccfbf1] text-[#115e59]'
-                  : 'bg-transparent text-[#115e59] hover:bg-[#ecfdf5]'
-              }`}
-            >
-              Track my booking
-            </button>
-            <Link
-              href="/login"
-              className="inline-flex min-h-[44px] items-center rounded-[10px] border border-[#cbd5e1] bg-white px-4 text-[15px] font-medium text-[#334155] transition hover:bg-slate-50"
-            >
-              Staff / Doctor Portal
-            </Link>
-          </div>
-
-          {/* Mobile Staff Button */}
-          <Link
-            href="/login"
-            className="inline-flex min-h-[44px] shrink-0 items-center rounded-[10px] border border-[#cbd5e1] bg-white px-3 text-[14px] font-medium text-[#334155] lg:hidden"
-          >
-            Staff
-          </Link>
-        </div>
-      </header>
-
-      {/* ================================================================= */}
-      {/* DESKTOP VIEW (lg+)                                                */}
-      {/* ================================================================= */}
-      <main className="mx-auto hidden max-w-[1100px] px-6 py-8 lg:block">
-        {activeTab === 'track' ? (
-          renderTrackView()
-        ) : (
-          <div className="flex items-start gap-6">
-            {/* Left Column: Doctor Booking List */}
-            <section className="flex min-w-0 flex-1 flex-col gap-4">
-              <h1 className="text-[30px] font-bold leading-tight text-[#0f172a]">
-                Book your doctor
-              </h1>
-
-              {/* 6-Day Date Pills */}
-              <div className="flex flex-wrap gap-2">
-                {next6Days.map((d) => {
-                  const active = selectedDayIso === d.iso;
-                  return (
-                    <button
-                      key={d.iso}
-                      type="button"
-                      onClick={() => setSelectedDayIso(d.iso)}
-                      className={`min-h-[48px] rounded-[12px] px-[18px] text-[15px] font-medium transition ${
-                        active
-                          ? 'bg-[#0f766e] text-white'
-                          : 'border border-[#cbd5e1] bg-white text-[#0f172a] hover:bg-slate-50'
-                      }`}
-                    >
-                      {d.desktopLabel}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Search Input */}
-              <input
-                aria-label="Search doctor or specialty"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search doctor or specialty"
-                className="min-h-[48px] w-full rounded-[12px] border border-[#cbd5e1] bg-white px-3.5 text-[16px] text-[#0f172a] focus:border-[#0f766e] focus:outline-none"
-              />
-
-              {/* Doctor Cards */}
-              {loading ? (
-                <div className="rounded-[16px] border border-[#e2e8f0] bg-white p-8 text-center text-sm text-[#475569]">
-                  Loading available doctors...
-                </div>
-              ) : filteredSessions.length === 0 ? (
-                <div className="rounded-[16px] border border-dashed border-[#94a3b8] bg-white p-8 text-center text-[15px] text-[#334155]">
-                  No doctor sessions scheduled for{' '}
-                  <strong>{formatDayShort(selectedDayIso)}</strong>. Try another day above.
-                </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              {siteLogo ? (
+                <img
+                  src={siteLogo}
+                  alt={siteName}
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    objectFit: 'contain',
+                    background: '#0f766e',
+                    padding: 2,
+                  }}
+                />
               ) : (
-                <div className="flex flex-col gap-3">
-                  {filteredSessions.map((s) => {
-                    const total =
-                      Number(s.doctor.defaultDoctorFee) + Number(s.doctor.defaultClinicFee);
-                    const remaining = Math.max(0, s.maxPatients - s.bookedCount);
-                    const isSelected = selectedSession?.id === s.id;
-                    const sIso = getSessionIsoDate(s);
-                    const isToday = sIso === toLocalIsoDate(new Date());
-                    const specialty =
-                      s.doctor.specialties.map((sp) => sp.specialty.name).join(', ') || 'General';
-
-                    return (
-                      <article
-                        key={s.id}
-                        onClick={() => {
-                          setConfirmation(null);
-                          setSelectedSession(isSelected ? null : s);
-                        }}
-                        className={`flex cursor-pointer flex-wrap items-start justify-between gap-4 rounded-[16px] bg-white p-5 transition ${
-                          isSelected
-                            ? 'border-2 border-[#0f766e]'
-                            : 'border border-[#e2e8f0] hover:border-[#94a3b8]'
-                        }`}
-                      >
-                        <div>
-                          <h2 className="text-[22px] font-bold leading-snug text-[#0f172a]">
-                            {s.doctor.fullName}
-                          </h2>
-                          <div className="text-[15px] text-[#475569]">{specialty}</div>
-                          <div className="mt-3 text-[18px] font-bold text-[#115e59]">
-                            {isToday ? 'Today, ' : ''}
-                            {formatDayShort(sIso)} · {formatTimeShort(s.expectedStartTime)}
-                          </div>
-                          {s.maxPatients > 0 && (
-                            <div className="mt-0.5 text-[14px] font-medium text-[#166534]">
-                              {remaining} of {s.maxPatients} places left
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="text-right">
-                          <div className="text-[22px] font-bold text-[#0f172a]">
-                            LKR {total.toLocaleString()}
-                          </div>
-                          <div className="text-[13px] text-[#475569]">
-                            Doctor {Number(s.doctor.defaultDoctorFee).toLocaleString()} + Clinic{' '}
-                            {Number(s.doctor.defaultClinicFee).toLocaleString()}
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
+                <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+                  <rect width="40" height="40" rx="12" fill="#0f766e" />
+                  <path
+                    d="M20 10c5 5 5 12 0 18c-5-6-5-13 0-18zM9 19c6 0 10 3 11 10c-7 0-11-4-11-10zM31 19c-6 0-10 3-11 10c7 0 11-4 11-10z"
+                    fill="#e6f6f2"
+                  />
+                </svg>
               )}
-            </section>
-
-            {/* Right Column: Patient Details or Confirmed Pass */}
-            <aside className="sticky top-24 w-[360px] shrink-0 rounded-[16px] border border-[#e2e8f0] bg-white p-5">
-              {confirmation ? (
-                renderQueuePass()
-              ) : (
-                <div className="flex flex-col gap-3.5">
-                  <h2 className="text-[20px] font-bold text-[#0f172a]">Patient details</h2>
-                  {renderPatientForm(false)}
-                </div>
-              )}
-            </aside>
-          </div>
-        )}
-
-        <footer className="mt-8 border-t border-[#e2e8f0] pt-4 text-center text-xs text-[#64748b]">
-          <Link href="/privacy" className="underline underline-offset-2 hover:text-[#0f766e]">
-            Patient Privacy Notice (Sri Lanka PDPA)
-          </Link>
-        </footer>
-      </main>
-
-      {/* ================================================================= */}
-      {/* MOBILE VIEW (< lg) — 4-Screen Native App Flow                     */}
-      {/* ================================================================= */}
-      <main className="flex flex-col gap-3.5 p-4 pb-24 lg:hidden">
-        {/* Screen 1: Book your doctor */}
-        {mobileScreen === 'home' && (
-          <>
-            <h1 className="text-[24px] font-bold text-[#0f172a]">Book your doctor</h1>
-
-            {/* 6-Day Grid */}
-            <div className="grid grid-cols-6 gap-1.5">
-              {next6Days.map((d) => {
-                const active = selectedDayIso === d.iso;
-                return (
-                  <button
-                    key={d.iso}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setSelectedDayIso(d.iso)}
-                    className={`flex h-[62px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-[14px] border transition ${
-                      active
-                        ? 'border-[#0f766e] bg-[#0f766e] text-white'
-                        : 'border-[#cbd5e1] bg-white text-[#0f172a]'
-                    }`}
-                  >
-                    <span className="text-[12px] leading-none">{d.top}</span>
-                    <span className="text-[19px] font-bold leading-tight">{d.dayNum}</span>
-                  </button>
-                );
-              })}
+              <span
+                className="brand"
+                style={{ fontFamily: 'Outfit, sans-serif', fontSize: 22, fontWeight: 600 }}
+              >
+                {siteName}
+              </span>
             </div>
 
-            {/* Search Input */}
-            <input
-              aria-label="Search doctor or specialty"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search doctor or specialty"
-              className="min-h-[48px] w-full rounded-[12px] border border-[#cbd5e1] bg-white px-3.5 text-[16px] text-[#0f172a] focus:border-[#0f766e] focus:outline-none"
-            />
+            <nav
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 8,
+                alignItems: 'center',
+                fontSize: 15,
+                fontWeight: 600,
+              }}
+            >
+              <a
+                className="nav-extra"
+                href="#how"
+                style={{ padding: '11px 14px', textDecoration: 'none' }}
+              >
+                How it works
+              </a>
+              <a
+                className="nav-extra"
+                href="#doctors"
+                style={{ padding: '11px 14px', textDecoration: 'none' }}
+              >
+                Our doctors
+              </a>
+              <a
+                className="nav-extra"
+                href="#track"
+                onClick={() => setShowTracker(true)}
+                style={{ padding: '11px 14px', textDecoration: 'none' }}
+              >
+                Track my booking
+              </a>
+              <Link href="/login" style={{ padding: '11px 14px', textDecoration: 'none' }}>
+                Log in
+              </Link>
+              <a
+                href="#book"
+                style={{
+                  padding: '11px 22px',
+                  textDecoration: 'none',
+                  background: '#0f766e',
+                  color: '#ffffff',
+                  borderRadius: 999,
+                }}
+              >
+                Book now
+              </a>
+            </nav>
+          </div>
+        </header>
 
-            {/* Mobile Doctor Session Cards */}
-            {loading ? (
-              <div className="rounded-[16px] border border-[#e2e8f0] bg-white p-6 text-center text-sm text-[#475569]">
-                Loading available doctors...
-              </div>
-            ) : filteredSessions.length === 0 ? (
-              <div className="rounded-[16px] border border-dashed border-[#94a3b8] bg-white p-5 text-[15px] text-[#334155]">
-                No doctor sessions scheduled for{' '}
-                <strong>{formatDayShort(selectedDayIso)}</strong>. Tap another day above.
-              </div>
-            ) : (
-              filteredSessions.map((s) => {
-                const total =
-                  Number(s.doctor.defaultDoctorFee) + Number(s.doctor.defaultClinicFee);
-                const remaining = Math.max(0, s.maxPatients - s.bookedCount);
-                const sIso = getSessionIsoDate(s);
-                const isToday = sIso === toLocalIsoDate(new Date());
-                const specialty =
-                  s.doctor.specialties.map((sp) => sp.specialty.name).join(', ') || 'General';
+        {/* ===== HERO + BOOKING CARD ===== */}
+        <section style={{ background: '#e3f1ed' }}>
+          <div
+            className="hero-wrap"
+            style={{
+              maxWidth: 1160,
+              margin: '0 auto',
+              padding: '56px 24px 64px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 48,
+              alignItems: 'flex-start',
+            }}
+          >
+            {/* Left Hero Column */}
+            <div
+              className="hero-text"
+              style={{
+                flex: '1 1 360px',
+                minWidth: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 22,
+                paddingTop: 24,
+              }}
+            >
+              <h1
+                className="hero-title"
+                style={{
+                  margin: 0,
+                  fontFamily: 'Outfit, sans-serif',
+                  fontWeight: 600,
+                  fontSize: 52,
+                  lineHeight: 1.12,
+                }}
+              >
+                Gentle care starts with an easy booking
+              </h1>
+              <p style={{ margin: 0, fontSize: 18, color: '#3d5a56', maxWidth: 440 }}>
+                Choose your day, pick your doctor and get your queue number. Wait comfortably,
+                knowing your place.
+              </p>
+              <svg
+                className="hero-art"
+                viewBox="0 0 440 260"
+                style={{ width: '100%', maxWidth: 440 }}
+                aria-hidden="true"
+              >
+                <circle cx="220" cy="140" r="112" fill="#cfe7e0" />
+                <circle cx="318" cy="66" r="30" fill="#f6dcc4" />
+                <path d="M220 70c38 36 38 92 0 136c-38-44-38-100 0-136z" fill="#0f766e" />
+                <path d="M118 124c56 0 94 26 102 82c-60 2-102-30-102-82z" fill="#4c9f93" />
+                <path d="M322 124c-56 0-94 26-102 82c60 2 102-30 102-82z" fill="#4c9f93" />
+                <path
+                  d="M76 220q72-18 144 0t144 0"
+                  stroke="#0f766e"
+                  strokeWidth="3"
+                  fill="none"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M120 240q50-12 100 0t100 0"
+                  stroke="#7bbcb1"
+                  strokeWidth="3"
+                  fill="none"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </div>
 
-                return (
-                  <article
-                    key={s.id}
-                    className="flex flex-col gap-3 rounded-[16px] border border-[#e2e8f0] bg-white p-4"
+            {/* Right Booking Card */}
+            <div
+              id="book"
+              style={{
+                flex: '1.25 1 340px',
+                minWidth: 0,
+                boxSizing: 'border-box',
+                background: '#ffffff',
+                borderRadius: 28,
+                padding: 28,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 18,
+                boxShadow: '0 24px 60px rgba(15, 90, 80, 0.14)',
+              }}
+            >
+              {confirmation ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14, textAlign: 'center' }}>
+                  <div
+                    style={{
+                      display: 'inline-block',
+                      margin: '0 auto',
+                      padding: '4px 12px',
+                      borderRadius: 999,
+                      background: '#e9f6f2',
+                      color: '#0b5f58',
+                      fontSize: 13,
+                      fontWeight: 700,
+                    }}
                   >
-                    <div>
-                      <h2 className="text-[20px] font-bold leading-snug text-[#0f172a]">
-                        {s.doctor.fullName}
-                      </h2>
-                      <div className="text-[14px] text-[#475569]">{specialty}</div>
-                    </div>
-
-                    <div className="flex flex-col gap-0.5 rounded-[12px] bg-[#ecfdf5] p-3">
-                      <div className="text-[18px] font-bold text-[#115e59]">
-                        {isToday ? 'Today, ' : ''}
-                        {formatTimeShort(s.expectedStartTime)}
+                    Booking Confirmed
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: 'Outfit, sans-serif',
+                      fontSize: 56,
+                      fontWeight: 600,
+                      lineHeight: 1,
+                      color: '#0f766e',
+                    }}
+                  >
+                    #{padQueue(confirmation.queueNumber)}
+                  </div>
+                  <div style={{ fontSize: 18, fontWeight: 700 }}>{confirmation.doctorName}</div>
+                  <div style={{ fontSize: 14, color: '#47625e' }}>
+                    {confirmation.patientName} · {confirmation.sessionLabel} ·{' '}
+                    {formatTimeShort(confirmation.expectedStartTime)}
+                  </div>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#0b5f58' }}>
+                    Chit Ref: {confirmation.channelChitNumber} · Total LKR{' '}
+                    {Number(confirmation.totalPayable || 0).toLocaleString()}
+                  </div>
+                  {confirmation.qrToken && (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                      <QrSvg token={confirmation.qrToken} size={140} />
+                      <div style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#3d5a56' }}>
+                        {confirmation.qrToken}
                       </div>
-                      <div className="text-[14px] text-[#334155]">
-                        {formatDayShort(sIso)} · {s.label}
-                      </div>
                     </div>
-
-                    <div className="flex items-end justify-between gap-3">
-                      <div>
-                        <div className="text-[20px] font-bold text-[#0f172a]">
-                          LKR {total.toLocaleString()}
-                        </div>
-                        <div className="text-[13px] text-[#475569]">
-                          Doctor {Number(s.doctor.defaultDoctorFee).toLocaleString()} + Clinic{' '}
-                          {Number(s.doctor.defaultClinicFee).toLocaleString()}
-                        </div>
-                      </div>
-                      {s.maxPatients > 0 && (
-                        <div className="text-right text-[14px] font-semibold text-[#166534]">
-                          {remaining} of {s.maxPatients} places left
-                        </div>
-                      )}
-                    </div>
-
+                  )}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printPass({
+                          qrToken: confirmation.qrToken,
+                          queueNumber: confirmation.queueNumber,
+                          channelChitNumber: confirmation.channelChitNumber,
+                          doctorName: confirmation.doctorName,
+                          patientName: confirmation.patientName,
+                          totalPayable: Number(confirmation.totalPayable || 0),
+                        })
+                      }
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '12px 20px',
+                        borderRadius: 999,
+                        border: 0,
+                        background: '#0f766e',
+                        color: '#ffffff',
+                        fontSize: 15,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Printer style={{ width: 16, height: 16 }} />
+                      Print Arrival Pass
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
                         setConfirmation(null);
-                        setSelectedSession(s);
-                        setMobileScreen('form');
+                        setSelectedSession(null);
                       }}
-                      className="min-h-[52px] w-full rounded-[12px] bg-[#0f766e] text-[17px] font-bold text-white transition active:scale-[0.99]"
+                      style={{
+                        padding: '12px 20px',
+                        borderRadius: 999,
+                        border: '1px solid #c5dcd6',
+                        background: '#ffffff',
+                        color: '#12302d',
+                        fontSize: 15,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
                     >
-                      Book this session
+                      Book another
                     </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <h2
+                    style={{
+                      margin: 0,
+                      fontFamily: 'Outfit, sans-serif',
+                      fontWeight: 600,
+                      fontSize: 28,
+                    }}
+                  >
+                    Book your doctor
+                  </h2>
 
-                    <div className="text-center text-[13px] text-[#475569]">
-                      {s.onlinePaymentPolicy === 'FULL_PAYMENT'
-                        ? 'Online full payment required.'
-                        : s.onlinePaymentPolicy === 'DEPOSIT'
-                          ? 'Online deposit required to confirm.'
-                          : 'No online payment. Pay at reception.'}
+                  {/* 6-Day Selector */}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(70px, 1fr))',
+                      gap: 8,
+                    }}
+                  >
+                    {next6Days.map((d) => {
+                      const on = selectedDayIso === d.iso;
+                      return (
+                        <button
+                          key={d.iso}
+                          type="button"
+                          onClick={() => {
+                            setSelectedDayIso(d.iso);
+                            setSelectedSession(null);
+                            setOtpToken('');
+                            setOtpCode('');
+                            setMessage('');
+                          }}
+                          aria-pressed={on}
+                          style={{
+                            minHeight: 60,
+                            borderRadius: 16,
+                            border: `1px solid ${on ? '#0f766e' : '#c5dcd6'}`,
+                            background: on ? '#0f766e' : '#ffffff',
+                            color: on ? '#ffffff' : '#12302d',
+                            fontSize: 14,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {d.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Sessions List for Selected Day */}
+                  {loading ? (
+                    <div
+                      style={{
+                        padding: 22,
+                        borderRadius: 18,
+                        background: '#f3f8f6',
+                        color: '#3d5a56',
+                        fontSize: 15,
+                      }}
+                    >
+                      Loading available doctor sessions...
                     </div>
-                  </article>
-                );
-              })
-            )}
-          </>
-        )}
+                  ) : daySessions.length === 0 ? (
+                    <div
+                      style={{
+                        padding: 22,
+                        borderRadius: 18,
+                        background: '#f3f8f6',
+                        color: '#3d5a56',
+                        fontSize: 15,
+                      }}
+                    >
+                      Sessions for this day will show here.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {daySessions.map((s) => {
+                        const isSelected = selectedSession?.id === s.id;
+                        const docFee = Number(s.doctor.defaultDoctorFee || 0);
+                        const clinicFee = Number(s.doctor.defaultClinicFee || 0);
+                        const totalFee = docFee + clinicFee;
+                        const specialty =
+                          s.doctor.specialties?.[0]?.specialty?.name || 'Consultant Physician';
+                        const sIso = getSessionIsoDate(s);
+                        const isToday = sIso === next6Days[0]?.iso;
+                        const remaining =
+                          s.maxPatients > 0 ? Math.max(0, s.maxPatients - s.bookedCount) : null;
+                        const isFull = remaining !== null && remaining <= 0;
 
-        {/* Screen 2: Patient details */}
-        {mobileScreen === 'form' && (
-          <>
-            <button
-              type="button"
-              onClick={() => setMobileScreen('home')}
-              className="self-start min-h-[44px] text-[16px] font-semibold text-[#0f766e]"
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            disabled={isFull}
+                            onClick={() => {
+                              setSelectedSession(isSelected ? null : s);
+                              setOtpToken('');
+                              setOtpCode('');
+                              setMessage('');
+                            }}
+                            aria-pressed={isSelected}
+                            style={{
+                              textAlign: 'left',
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              justifyContent: 'space-between',
+                              gap: 12,
+                              padding: '18px 20px',
+                              borderRadius: 18,
+                              border: `2px solid ${isSelected ? '#0f766e' : '#d3e6e1'}`,
+                              background: isSelected ? '#e9f6f2' : '#ffffff',
+                              color: '#12302d',
+                              cursor: isFull ? 'not-allowed' : 'pointer',
+                              opacity: isFull ? 0.6 : 1,
+                            }}
+                          >
+                            <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ fontSize: 19, fontWeight: 700 }}>
+                                {s.doctor.fullName}
+                              </span>
+                              <span style={{ fontSize: 14, color: '#47625e' }}>{specialty}</span>
+                              <span style={{ fontSize: 15, fontWeight: 600, color: '#0b5f58' }}>
+                                {isToday ? 'Today, ' : ''}
+                                {formatDayShort(sIso)} · {formatTimeShort(s.expectedStartTime)}
+                              </span>
+                              {remaining !== null && (
+                                <span style={{ fontSize: 12, color: isFull ? '#b91c1c' : '#166534', fontWeight: 600 }}>
+                                  {isFull ? 'Session full' : `${remaining} of ${s.maxPatients} places left`}
+                                </span>
+                              )}
+                            </span>
+                            <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ fontSize: 20, fontWeight: 700 }}>
+                                LKR {totalFee.toLocaleString()}
+                              </span>
+                              <span style={{ fontSize: 13, color: '#47625e' }}>
+                                Doctor {docFee.toLocaleString()} + Clinic {clinicFee.toLocaleString()}
+                              </span>
+                              <span style={{ fontSize: 14, fontWeight: 700, color: '#0b5f58' }}>
+                                {isFull ? 'Full' : isSelected ? 'Selected' : 'Select'}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Patient Details Inputs */}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                      gap: 14,
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <label htmlFor="pname" style={{ fontSize: 14, fontWeight: 600 }}>
+                        Patient name
+                      </label>
+                      <input
+                        id="pname"
+                        type="text"
+                        placeholder="Full name"
+                        value={patientName}
+                        onChange={(e) => {
+                          setPatientName(e.target.value);
+                          setMessage('');
+                        }}
+                        style={{
+                          height: 48,
+                          boxSizing: 'border-box',
+                          width: '100%',
+                          padding: '0 14px',
+                          borderRadius: 12,
+                          border: '1px solid #7d9c96',
+                          fontSize: 16,
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <label htmlFor="pmobile" style={{ fontSize: 14, fontWeight: 600 }}>
+                        Mobile number
+                      </label>
+                      <input
+                        id="pmobile"
+                        type="tel"
+                        placeholder="07X XXX XXXX"
+                        value={patientMobile}
+                        onChange={(e) => {
+                          setPatientMobile(e.target.value);
+                          setOtpToken('');
+                          setOtpCode('');
+                          setMessage('');
+                        }}
+                        style={{
+                          height: 48,
+                          boxSizing: 'border-box',
+                          width: '100%',
+                          padding: '0 14px',
+                          borderRadius: 12,
+                          border: '1px solid #7d9c96',
+                          fontSize: 16,
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <label htmlFor="page" style={{ fontSize: 14, fontWeight: 600 }}>
+                        Age (optional)
+                      </label>
+                      <input
+                        id="page"
+                        type="number"
+                        min="0"
+                        placeholder="Years"
+                        value={patientAge}
+                        onChange={(e) => setPatientAge(e.target.value)}
+                        style={{
+                          height: 48,
+                          boxSizing: 'border-box',
+                          width: '100%',
+                          padding: '0 14px',
+                          borderRadius: 12,
+                          border: '1px solid #7d9c96',
+                          fontSize: 16,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Inline OTP Verification when OTP sent */}
+                  {otpToken && (
+                    <div
+                      style={{
+                        padding: 16,
+                        borderRadius: 16,
+                        background: '#e9f6f2',
+                        border: '1px solid #7d9c96',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ fontSize: 14, fontWeight: 700, color: '#0b5f58' }}>
+                        Mobile OTP Verification ({otpSentTo})
+                      </div>
+                      {otpDemoCode && (
+                        <div style={{ fontSize: 13, color: '#0f766e', fontWeight: 600 }}>
+                          Demo OTP Code: <span style={{ fontFamily: 'monospace', fontSize: 15 }}>{otpDemoCode}</span>
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          placeholder="Enter 6-digit OTP"
+                          value={otpCode}
+                          onChange={(e) => {
+                            setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                            setMessage('');
+                          }}
+                          style={{
+                            height: 46,
+                            flex: 1,
+                            padding: '0 14px',
+                            borderRadius: 12,
+                            border: '1px solid #0f766e',
+                            background: '#ffffff',
+                            fontSize: 18,
+                            letterSpacing: '0.2em',
+                            fontWeight: 700,
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={otpCooldown > 0 || sendingOtp}
+                          onClick={handleSendOtp}
+                          style={{
+                            height: 46,
+                            padding: '0 14px',
+                            borderRadius: 12,
+                            border: '1px solid #0f766e',
+                            background: '#ffffff',
+                            color: '#0f766e',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            cursor: otpCooldown > 0 ? 'not-allowed' : 'pointer',
+                            opacity: otpCooldown > 0 ? 0.6 : 1,
+                          }}
+                        >
+                          {otpCooldown > 0 ? `Resend (${otpCooldown}s)` : 'Resend'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={submitting || sendingOtp}
+                    onClick={handleConfirm}
+                    style={{
+                      minHeight: 56,
+                      border: 0,
+                      borderRadius: 999,
+                      background: '#0f766e',
+                      color: '#ffffff',
+                      fontSize: 17,
+                      fontWeight: 700,
+                      cursor: submitting || sendingOtp ? 'wait' : 'pointer',
+                      opacity: submitting || sendingOtp ? 0.8 : 1,
+                    }}
+                  >
+                    {sendingOtp
+                      ? 'Sending verification code...'
+                      : submitting
+                        ? 'Confirming booking...'
+                        : otpToken
+                          ? 'Verify OTP & get queue number'
+                          : 'Confirm and get queue number'}
+                  </button>
+
+                  <p
+                    role="status"
+                    style={{
+                      margin: 0,
+                      fontSize: 14,
+                      fontWeight: 600,
+                      color: '#0b5f58',
+                      minHeight: 22,
+                    }}
+                  >
+                    {message}
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* ===== ANIMATED STATS BAR ===== */}
+        <section ref={statsContainerRef} style={{ background: '#0f766e', color: '#ffffff' }}>
+          <div
+            className="stats"
+            style={{
+              maxWidth: 1160,
+              margin: '0 auto',
+              padding: '40px 24px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gap: 24,
+              textAlign: 'center',
+            }}
+          >
+            <div>
+              <div
+                className="stat-num"
+                style={{
+                  fontFamily: 'Outfit, sans-serif',
+                  fontSize: 56,
+                  fontWeight: 600,
+                  lineHeight: 1.1,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {doctorCount}+
+              </div>
+              <div style={{ fontSize: 17 }}>Doctors</div>
+            </div>
+            <div>
+              <div
+                className="stat-num"
+                style={{
+                  fontFamily: 'Outfit, sans-serif',
+                  fontSize: 56,
+                  fontWeight: 600,
+                  lineHeight: 1.1,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {patientCount}+
+              </div>
+              <div style={{ fontSize: 17 }}>Patients</div>
+            </div>
+          </div>
+        </section>
+
+        {/* ===== DOCTORS YOU CAN CHANNEL ===== */}
+        <section
+          id="doctors"
+          style={{
+            maxWidth: 1160,
+            margin: '0 auto',
+            padding: '64px 24px 0',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 28,
+          }}
+        >
+          <div>
+            <h2
+              style={{
+                margin: '0 0 8px',
+                fontFamily: 'Outfit, sans-serif',
+                fontWeight: 600,
+                fontSize: 34,
+              }}
             >
-              ← Back
-            </button>
-            <h1 className="text-[24px] font-bold text-[#0f172a]">Patient details</h1>
-            {renderPatientForm(true)}
-          </>
-        )}
+              Doctors you can channel
+            </h2>
+            <p style={{ margin: 0, color: '#47625e' }}>
+              See who consults at our center, then book your session.
+            </p>
+          </div>
 
-        {/* Screen 3: Queue pass */}
-        {mobileScreen === 'pass' && renderQueuePass()}
+          <div
+            className="doc-grid"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gap: 20,
+            }}
+          >
+            {doctorsDirectory.length > 0 ? (
+              doctorsDirectory.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="doc-card"
+                  style={{
+                    background: '#ffffff',
+                    borderRadius: 22,
+                    padding: 26,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    alignItems: 'flex-start',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: '100%',
+                      aspectRatio: '1 / 1',
+                      borderRadius: 16,
+                      background: '#e3f1ed',
+                      color: '#0f766e',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      marginBottom: 10,
+                      fontFamily: 'Outfit, sans-serif',
+                      fontSize: 36,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {doc.fullName
+                      .replace(/^Dr\.?\s*/i, '')
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((p) => p[0])
+                      .join('')
+                      .toUpperCase() || 'DR'}
+                  </div>
+                  <h3 style={{ margin: 0, fontSize: 19 }}>{doc.fullName}</h3>
+                  <div style={{ color: '#47625e' }}>{doc.specialty}</div>
+                  <p style={{ margin: '6px 0 0', fontSize: 14, color: '#47625e' }}>
+                    Sessions: {doc.sessionDays.slice(0, 3).join(', ')}
+                  </p>
+                  <a
+                    href="#book"
+                    onClick={() => {
+                      setSelectedDayIso(getSessionIsoDate(doc.firstSession));
+                      setSelectedSession(doc.firstSession);
+                      setConfirmation(null);
+                      setMessage('');
+                    }}
+                    style={{ padding: '10px 0', fontWeight: 700 }}
+                  >
+                    Book a session
+                  </a>
+                </div>
+              ))
+            ) : (
+              <div
+                className="doc-card"
+                style={{
+                  background: '#ffffff',
+                  borderRadius: 22,
+                  padding: 26,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  alignItems: 'flex-start',
+                }}
+              >
+                <div
+                  style={{
+                    width: '100%',
+                    aspectRatio: '1 / 1',
+                    borderRadius: 16,
+                    background: '#e3f1ed',
+                    color: '#3d5a56',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginBottom: 10,
+                  }}
+                >
+                  Doctor photo
+                </div>
+                <h3 style={{ margin: 0, fontSize: 19 }}>Consultant Doctors</h3>
+                <div style={{ color: '#47625e' }}>Daily Sessions</div>
+                <p style={{ margin: '6px 0 0', fontSize: 14, color: '#47625e' }}>
+                  Upcoming doctor schedules will appear here as sessions are opened.
+                </p>
+                <a href="#book" style={{ padding: '10px 0', fontWeight: 700 }}>
+                  Book a session
+                </a>
+              </div>
+            )}
+          </div>
+        </section>
 
-        {/* Screen 4: Track my booking */}
-        {mobileScreen === 'track' && renderTrackView()}
-
-        <div className="pt-2 text-center text-xs text-[#64748b]">
-          <Link href="/privacy" className="underline underline-offset-2 hover:text-[#0f766e]">
-            Patient Privacy Notice (PDPA)
-          </Link>
-        </div>
-      </main>
-
-      {/* ===== MOBILE BOTTOM NAVIGATION BAR (< lg) ===== */}
-      <nav
-        aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-2 gap-2 border-t border-[#e2e8f0] bg-white px-4 py-2 pb-safe lg:hidden"
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('book');
-            setMobileScreen(confirmation ? 'pass' : 'home');
+        {/* ===== THREE CALM STEPS ===== */}
+        <section
+          id="how"
+          style={{
+            maxWidth: 1160,
+            margin: '0 auto',
+            padding: '64px 24px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 28,
           }}
-          className={`min-h-[52px] rounded-[12px] text-[15px] font-bold text-[#115e59] transition ${
-            mobileScreen !== 'track' ? 'bg-[#ccfbf1]' : 'bg-white'
-          }`}
         >
-          Book
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('track');
-            setMobileScreen('track');
+          <h2
+            style={{
+              margin: 0,
+              fontFamily: 'Outfit, sans-serif',
+              fontWeight: 600,
+              fontSize: 34,
+            }}
+          >
+            Three calm steps
+          </h2>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gap: 20,
+            }}
+          >
+            <div style={{ background: '#ffffff', borderRadius: 22, padding: 26 }}>
+              <div style={{ fontFamily: 'Outfit, sans-serif', fontSize: 30, color: '#0f766e' }}>
+                1
+              </div>
+              <h3 style={{ margin: '8px 0 6px', fontSize: 19 }}>Pick a session</h3>
+              <p style={{ margin: 0, color: '#47625e' }}>
+                Choose a day, then your doctor. The fee is shown before you book.
+              </p>
+            </div>
+            <div style={{ background: '#ffffff', borderRadius: 22, padding: 26 }}>
+              <div style={{ fontFamily: 'Outfit, sans-serif', fontSize: 30, color: '#0f766e' }}>
+                2
+              </div>
+              <h3 style={{ margin: '8px 0 6px', fontSize: 19 }}>Add patient details</h3>
+              <p style={{ margin: 0, color: '#47625e' }}>
+                Only a name and mobile number are needed. Age is optional.
+              </p>
+            </div>
+            <div style={{ background: '#ffffff', borderRadius: 22, padding: 26 }}>
+              <div style={{ fontFamily: 'Outfit, sans-serif', fontSize: 30, color: '#0f766e' }}>
+                3
+              </div>
+              <h3 style={{ margin: '8px 0 6px', fontSize: 19 }}>Get your queue number</h3>
+              <p style={{ margin: 0, color: '#47625e' }}>
+                Keep it with you and track your booking any time.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* ===== EXTRA: ALREADY BOOKED? + VISIT US ===== */}
+        <section
+          className="extra"
+          style={{
+            maxWidth: 1160,
+            margin: '0 auto',
+            padding: '0 24px 64px',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+            gap: 20,
           }}
-          className={`min-h-[52px] rounded-[12px] text-[15px] font-bold text-[#115e59] transition ${
-            mobileScreen === 'track' ? 'bg-[#ccfbf1]' : 'bg-white'
-          }`}
         >
-          Track my booking
-        </button>
-      </nav>
-    </div>
+          <div
+            id="track"
+            style={{
+              background: '#0d544e',
+              color: '#ffffff',
+              borderRadius: 22,
+              padding: 30,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+              alignItems: 'flex-start',
+            }}
+          >
+            <h2
+              style={{
+                margin: 0,
+                fontFamily: 'Outfit, sans-serif',
+                fontWeight: 600,
+                fontSize: 26,
+              }}
+            >
+              Already booked?
+            </h2>
+            <p style={{ margin: 0, color: '#d5ece7' }}>
+              Check your booking before you leave home.
+            </p>
+            {!showTracker ? (
+              <button
+                type="button"
+                onClick={() => setShowTracker(true)}
+                style={{
+                  padding: '12px 22px',
+                  borderRadius: 999,
+                  border: 0,
+                  background: '#ffffff',
+                  color: '#0d544e',
+                  fontWeight: 700,
+                  fontSize: 15,
+                  cursor: 'pointer',
+                }}
+              >
+                Track my booking
+              </button>
+            ) : (
+              <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <form
+                  onSubmit={handleTrackLookup}
+                  style={{ display: 'flex', gap: 8, width: '100%', flexWrap: 'wrap' }}
+                >
+                  <input
+                    type="tel"
+                    placeholder="Enter mobile (e.g. 0771234567)"
+                    value={trackQuery}
+                    onChange={(e) => setTrackQuery(e.target.value)}
+                    style={{
+                      flex: '1 1 180px',
+                      height: 44,
+                      padding: '0 14px',
+                      borderRadius: 999,
+                      border: 0,
+                      fontSize: 15,
+                      color: '#12302d',
+                      background: '#ffffff',
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={tracking}
+                    style={{
+                      height: 44,
+                      padding: '0 20px',
+                      borderRadius: 999,
+                      border: 0,
+                      background: '#e3f1ed',
+                      color: '#0d544e',
+                      fontWeight: 700,
+                      fontSize: 14,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {tracking ? 'Checking...' : 'Check'}
+                  </button>
+                </form>
+
+                {trackError && (
+                  <div style={{ fontSize: 13, color: '#fecaca', fontWeight: 600 }}>
+                    {trackError}
+                  </div>
+                )}
+
+                {trackResult && (
+                  <div
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      background: '#ffffff',
+                      color: '#12302d',
+                      borderRadius: 16,
+                      padding: 16,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 16 }}>{trackResult.doctorName}</div>
+                        <div style={{ fontSize: 13, color: '#47625e' }}>
+                          {trackResult.patientName} · {trackResult.sessionLabel}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          background: '#e9f6f2',
+                          color: '#0b5f58',
+                          fontSize: 12,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {trackResult.queueStatus || trackResult.bookingStatus}
+                      </span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div style={{ background: '#f3f8f6', borderRadius: 12, padding: 10, textAlign: 'center' }}>
+                        <div style={{ fontSize: 11, color: '#47625e' }}>Now Serving</div>
+                        <div style={{ fontFamily: 'Outfit, sans-serif', fontSize: 26, fontWeight: 600 }}>
+                          #{padQueue(trackResult.currentQueueNumber)}
+                        </div>
+                      </div>
+                      <div style={{ background: '#e9f6f2', borderRadius: 12, padding: 10, textAlign: 'center' }}>
+                        <div style={{ fontSize: 11, color: '#0b5f58' }}>Your Number</div>
+                        <div style={{ fontFamily: 'Outfit, sans-serif', fontSize: 26, fontWeight: 600, color: '#0f766e' }}>
+                          #{padQueue(trackResult.queueNumber)}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 13, color: '#3d5a56' }}>
+                      <strong>{trackResult.patientsAhead}</strong>{' '}
+                      {trackResult.patientsAhead === 1 ? 'number' : 'numbers'} ahead.
+                      {trackResult.estimatedTime
+                        ? ` Est. ${formatTimeShort(trackResult.estimatedTime)}.`
+                        : ''}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: 22,
+              padding: 30,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <h2
+              style={{
+                margin: 0,
+                fontFamily: 'Outfit, sans-serif',
+                fontWeight: 600,
+                fontSize: 26,
+              }}
+            >
+              Visit us
+            </h2>
+            <div>{clinicAddress}</div>
+            <div>{clinicPhone}</div>
+            <div>Open daily · 8:00 AM – 9:00 PM</div>
+          </div>
+        </section>
+
+        {/* ===== FOOTER ===== */}
+        <footer id="login" style={{ background: '#0b3b37', color: '#d5ece7', fontSize: 15 }}>
+          <div
+            style={{
+              maxWidth: 1160,
+              margin: '0 auto',
+              padding: '48px 24px 24px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gap: 32,
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div
+                style={{
+                  fontFamily: 'Outfit, sans-serif',
+                  fontSize: 22,
+                  fontWeight: 600,
+                  color: '#ffffff',
+                }}
+              >
+                {siteName}
+              </div>
+              <div>Calm care and easy doctor booking.</div>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                alignItems: 'flex-start',
+              }}
+            >
+              <div style={{ fontWeight: 700, color: '#ffffff' }}>Quick links</div>
+              <a href="#book" style={{ color: '#d5ece7', padding: '10px 0' }}>
+                Book now
+              </a>
+              <a href="#doctors" style={{ color: '#d5ece7', padding: '10px 0' }}>
+                Our doctors
+              </a>
+              <a
+                href="#track"
+                onClick={() => setShowTracker(true)}
+                style={{ color: '#d5ece7', padding: '10px 0' }}
+              >
+                Track my booking
+              </a>
+              <Link href="/login" style={{ color: '#d5ece7', padding: '10px 0' }}>
+                Log in
+              </Link>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontWeight: 700, color: '#ffffff' }}>Contact</div>
+              <div>{clinicAddress}</div>
+              <div>{clinicPhone}</div>
+              <div>{clinicEmail}</div>
+            </div>
+          </div>
+
+          <div
+            style={{
+              maxWidth: 1160,
+              margin: '0 auto',
+              padding: '16px 24px 28px',
+              borderTop: '1px solid #2b625c',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              gap: 12,
+              alignItems: 'center',
+              fontSize: 14,
+            }}
+          >
+            <div>
+              © {currentYear} {siteName}
+            </div>
+
+            <div style={{ textAlign: 'center' }}>
+              Designed by
+              <br />
+              &nbsp;&nbsp;
+              <a
+                href="https://www.printxads.lk"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  display: 'inline-block',
+                  padding: '10px 0',
+                }}
+              >
+                PRINT X ADS . LK
+              </a>
+            </div>
+
+            <Link href="/privacy" style={{ color: '#d5ece7', padding: '10px 0' }}>
+              Patient Privacy Notice (Sri Lanka PDPA)
+            </Link>
+          </div>
+        </footer>
+      </div>
+    </>
   );
 }
