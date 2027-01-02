@@ -1471,171 +1471,279 @@ export function InventoryTab({ user, tenantKey }: Props) {
               })}
             </div>
 
-            {/* Batch Selector (hides 0-quantity batches in Count & Take out modes) */}
-            <label className="flex flex-col gap-1.5 text-xs font-semibold text-[#3b4458]">
-              Batch (check the number on the pack)
-              {modalBatches.length === 0 ? (
-                <div className="rounded-[10px] border border-dashed border-[#cbd5e1] bg-slate-50 px-3 py-2.5 text-xs font-medium text-[#64748b]">
-                  No batches with stock remaining (0-quantity batches are hidden).
-                </div>
-              ) : (
-                <select
-                  value={activeBatch?.id || ''}
-                  onChange={(e) => {
-                    setSelectedBatchId(e.target.value);
-                    setPackCounts({ box: '', card: '', unit: '' });
-                  }}
-                  className="h-10 rounded-[10px] border border-[#8a93a6] bg-white px-3 text-xs font-medium text-[#131a2e]"
-                >
-                  {modalBatches.map((b: any) => {
-                    const expIso = getBatchExpIso(b);
-                    const isExp = Boolean(expIso && expIso <= todayIso());
-                    return (
-                      <option key={b.id} value={b.id}>
-                        {b.batchNumber} · {b.availableQty} · exp {formatDateShort(b.expiryDate)}
-                        {isExp ? ' · EXPIRED, do not give out' : ''}
-                      </option>
-                    );
-                  })}
-                </select>
-              )}
-            </label>
-
-            {/* System Expected Breakdown for Selected Batch in Count Mode */}
-            {updateMode === 'count' && activeBatch && (
-              <div className="rounded-lg border border-[#bfe3da] bg-[#eefaf7] px-3 py-2 text-xs text-[#1d5c53]">
-                <span className="font-semibold">System balance for this batch:</span>{' '}
-                <strong>
-                  {activeBatch.availableQty} {activeItem.unit}
-                </strong>
-                {formatPacks(activeBatch.availableQty, activeItem.perBox, activeItem.perCard) ? (
-                  <span className="ml-1 text-[#334155]">
-                    ({formatPacks(activeBatch.availableQty, activeItem.perBox, activeItem.perCard)})
+            {updateMode === 'count' ? (
+              /* READ-ONLY BATCH-BY-BATCH STOCK BREAKDOWN (0-quantity batches hidden) */
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-[#131a2e]">
+                    Available stock by batch ({modalBatches.length}{' '}
+                    {modalBatches.length === 1 ? 'batch' : 'batches'})
                   </span>
-                ) : null}
-              </div>
-            )}
+                  <span className="text-[11px] text-[#64748b]">0-qty batches hidden</span>
+                </div>
 
-            {/* Pack Stepper Rows */}
-            <div className="text-xs font-bold text-[#131a2e]">
-              {updateMode === 'add'
-                ? 'How much to add'
-                : updateMode === 'use'
-                  ? 'How much to take out'
-                  : 'How much is on the shelf'}
-            </div>
-
-            <div className="space-y-2">
-              {packSizes.map((row) => (
-                <div key={row.key} className="flex items-center gap-2">
-                  <div className="flex-1">
-                    <div className="text-sm font-semibold text-[#131a2e]">{row.label}</div>
-                    <div className="text-xs text-[#5b6478]">{row.note}</div>
+                {modalBatches.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#cbd5e1] bg-slate-50 p-5 text-center text-xs text-[#64748b]">
+                    No active stock available in any batch (0 {activeItem.unit}).
                   </div>
+                ) : (
+                  <div className="max-h-[320px] space-y-2 overflow-y-auto pr-0.5">
+                    {modalBatches.map((b: any) => {
+                      const qty = Number(b.availableQty || 0);
+                      const expIso = getBatchExpIso(b);
+                      const todayStr = todayIso();
+                      const isExp = Boolean(expIso && expIso <= todayStr);
+                      const daysLeft = expIso
+                        ? Math.ceil(
+                            (new Date(`${expIso}T00:00:00`).getTime() -
+                              new Date(`${todayStr}T00:00:00`).getTime()) /
+                              86_400_000,
+                          )
+                        : null;
+                      const isSoon = !isExp && daysLeft !== null && daysLeft <= 60;
+
+                      let rem = qty;
+                      const boxes = activeItem.perBox > 1 ? Math.floor(rem / activeItem.perBox) : 0;
+                      if (activeItem.perBox > 1) rem -= boxes * activeItem.perBox;
+                      const cards =
+                        activeItem.perCard > 1 ? Math.floor(rem / activeItem.perCard) : 0;
+                      if (activeItem.perCard > 1) rem -= cards * activeItem.perCard;
+                      const loose = rem;
+
+                      return (
+                        <div
+                          key={b.id}
+                          className={`rounded-xl border p-3 text-xs ${
+                            isExp
+                              ? 'border-rose-200 bg-rose-50/60'
+                              : isSoon
+                                ? 'border-amber-200 bg-amber-50/50'
+                                : 'border-[#e2e8f0] bg-[#f8fafc]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono font-bold text-[#131a2e]">
+                                  {b.batchNumber}
+                                </span>
+                                {isExp && (
+                                  <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                    EXPIRED
+                                  </span>
+                                )}
+                                {isSoon && (
+                                  <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                                    Exp in {daysLeft}d
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[#5b6478]">
+                                Exp: {formatDateShort(b.expiryDate)}
+                                {b.locationName ? ` · ${b.locationName}` : ''}
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <div className="text-base font-extrabold text-[#131a2e]">
+                                {qty.toLocaleString()}
+                              </div>
+                              <div className="text-[10px] text-[#5b6478]">{activeItem.unit}</div>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap gap-1.5 border-t border-slate-200/70 pt-2">
+                            {activeItem.perBox > 1 && (
+                              <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#131a2e] ring-1 ring-slate-200">
+                                {boxes} {boxes === 1 ? 'box' : 'boxes'}{' '}
+                                <span className="font-normal text-[#64748b]">
+                                  ({activeItem.perBox}/box)
+                                </span>
+                              </span>
+                            )}
+                            {activeItem.perCard > 1 && (
+                              <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#131a2e] ring-1 ring-slate-200">
+                                {cards} {cards === 1 ? 'card' : 'cards'}{' '}
+                                <span className="font-normal text-[#64748b]">
+                                  ({activeItem.perCard}/card)
+                                </span>
+                              </span>
+                            )}
+                            <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#131a2e] ring-1 ring-slate-200">
+                              {loose} loose
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between rounded-xl bg-[#eefaf7] px-3.5 py-2.5 text-xs font-bold text-[#1d5c53]">
+                  <span>Total across all batches</span>
+                  <span>
+                    {activeItem.qty.toLocaleString()} {activeItem.unit}
+                    {formatPacks(activeItem.qty, activeItem.perBox, activeItem.perCard)
+                      ? ` (${formatPacks(activeItem.qty, activeItem.perBox, activeItem.perCard)})`
+                      : ''}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveItem(null)}
+                  className="min-h-[44px] w-full rounded-[10px] bg-[#131a2e] text-xs font-bold text-white hover:bg-slate-800"
+                >
+                  Close
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Batch Selector (hides 0-quantity batches in Take out mode) */}
+                <label className="flex flex-col gap-1.5 text-xs font-semibold text-[#3b4458]">
+                  Batch (check the number on the pack)
+                  {modalBatches.length === 0 ? (
+                    <div className="rounded-[10px] border border-dashed border-[#cbd5e1] bg-slate-50 px-3 py-2.5 text-xs font-medium text-[#64748b]">
+                      No batches with stock remaining (0-quantity batches are hidden).
+                    </div>
+                  ) : (
+                    <select
+                      value={activeBatch?.id || ''}
+                      onChange={(e) => {
+                        setSelectedBatchId(e.target.value);
+                        setPackCounts({ box: '', card: '', unit: '' });
+                      }}
+                      className="h-10 rounded-[10px] border border-[#8a93a6] bg-white px-3 text-xs font-medium text-[#131a2e]"
+                    >
+                      {modalBatches.map((b: any) => {
+                        const expIso = getBatchExpIso(b);
+                        const isExp = Boolean(expIso && expIso <= todayIso());
+                        return (
+                          <option key={b.id} value={b.id}>
+                            {b.batchNumber} · {b.availableQty} · exp {formatDateShort(b.expiryDate)}
+                            {isExp ? ' · EXPIRED, do not give out' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  )}
+                </label>
+
+                {/* Pack Stepper Rows */}
+                <div className="text-xs font-bold text-[#131a2e]">
+                  {updateMode === 'add' ? 'How much to add' : 'How much to take out'}
+                </div>
+
+                <div className="space-y-2">
+                  {packSizes.map((row) => (
+                    <div key={row.key} className="flex items-center gap-2">
+                      <div className="flex-1">
+                        <div className="text-sm font-semibold text-[#131a2e]">{row.label}</div>
+                        <div className="text-xs text-[#5b6478]">{row.note}</div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`One less: ${row.label}`}
+                        onClick={() =>
+                          setPackCounts((prev) => ({
+                            ...prev,
+                            [row.key]: String(Math.max(0, (Number(prev[row.key]) || 0) - 1)),
+                          }))
+                        }
+                        className="h-12 w-12 rounded-[10px] border border-[#8a93a6] bg-white text-xl font-semibold text-[#131a2e] hover:bg-slate-50"
+                      >
+                        −
+                      </button>
+                      <input
+                        type="number"
+                        min={0}
+                        aria-label={row.label}
+                        placeholder="0"
+                        value={packCounts[row.key]}
+                        onChange={(e) =>
+                          setPackCounts((prev) => ({ ...prev, [row.key]: e.target.value }))
+                        }
+                        className="h-12 w-20 rounded-[10px] border border-[#8a93a6] text-center text-lg font-bold text-[#131a2e]"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`One more: ${row.label}`}
+                        onClick={() =>
+                          setPackCounts((prev) => ({
+                            ...prev,
+                            [row.key]: String((Number(prev[row.key]) || 0) + 1),
+                          }))
+                        }
+                        className="h-12 w-12 rounded-[10px] border border-[#8a93a6] bg-white text-xl font-semibold text-[#131a2e] hover:bg-slate-50"
+                      >
+                        +
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Optional Note */}
+                <input
+                  value={updateReason}
+                  onChange={(e) => setUpdateReason(e.target.value)}
+                  placeholder="Optional note (e.g. Clinic room usage, supplier delivery)"
+                  className="h-10 rounded-[10px] border border-[#d5d9e2] px-3 text-xs text-[#131a2e]"
+                />
+
+                {/* Live Preview Box */}
+                <div
+                  className={`rounded-[10px] px-3.5 py-3 text-xs font-semibold ${
+                    updateCalc.problem
+                      ? 'bg-rose-50 text-[#a3122f]'
+                      : 'bg-[#f0f2f5] text-[#131a2e]'
+                  }`}
+                >
+                  {updateCalc.preview}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!updateCalc.valid || savingUpdate}
+                  onClick={confirmStockUpdate}
+                  className="min-h-[48px] rounded-[10px] bg-[#2f776f] text-sm font-bold text-white hover:bg-[#245e57] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {savingUpdate
+                    ? 'Saving…'
+                    : updateMode === 'add'
+                      ? 'Add to stock'
+                      : updateCalc.isExpired
+                        ? 'Write off expired stock'
+                        : 'Confirm take out'}
+                </button>
+
+                <div className="flex gap-2.5">
                   <button
                     type="button"
-                    aria-label={`One less: ${row.label}`}
-                    onClick={() =>
-                      setPackCounts((prev) => ({
-                        ...prev,
-                        [row.key]: String(Math.max(0, (Number(prev[row.key]) || 0) - 1)),
-                      }))
-                    }
-                    className="h-12 w-12 rounded-[10px] border border-[#8a93a6] bg-white text-xl font-semibold text-[#131a2e] hover:bg-slate-50"
+                    onClick={() => {
+                      const current = activeItem;
+                      setActiveItem(null);
+                      openAddDrawer({
+                        name: current.fullName,
+                        unit: current.unit,
+                        cat: current.cat,
+                        perCard: String(current.perCard),
+                        perBox: String(current.perBox),
+                        reorder: String(current.reorder),
+                      });
+                    }}
+                    className="min-h-[44px] flex-1 rounded-[10px] border border-[#8a93a6] bg-white text-xs font-semibold text-[#131a2e] hover:bg-slate-50"
                   >
-                    −
+                    Receive new batch
                   </button>
-                  <input
-                    type="number"
-                    min={0}
-                    aria-label={row.label}
-                    placeholder="0"
-                    value={packCounts[row.key]}
-                    onChange={(e) =>
-                      setPackCounts((prev) => ({ ...prev, [row.key]: e.target.value }))
-                    }
-                    className="h-12 w-20 rounded-[10px] border border-[#8a93a6] text-center text-lg font-bold text-[#131a2e]"
-                  />
                   <button
                     type="button"
-                    aria-label={`One more: ${row.label}`}
-                    onClick={() =>
-                      setPackCounts((prev) => ({
-                        ...prev,
-                        [row.key]: String((Number(prev[row.key]) || 0) + 1),
-                      }))
-                    }
-                    className="h-12 w-12 rounded-[10px] border border-[#8a93a6] bg-white text-xl font-semibold text-[#131a2e] hover:bg-slate-50"
+                    onClick={() => setActiveItem(null)}
+                    className="min-h-[44px] flex-1 rounded-[10px] border border-[#8a93a6] bg-white text-xs font-semibold text-[#131a2e] hover:bg-slate-50"
                   >
-                    +
+                    Cancel
                   </button>
                 </div>
-              ))}
-            </div>
-
-            {/* Optional Note */}
-            <input
-              value={updateReason}
-              onChange={(e) => setUpdateReason(e.target.value)}
-              placeholder="Optional note (e.g. Clinic room usage, shelf count)"
-              className="h-10 rounded-[10px] border border-[#d5d9e2] px-3 text-xs text-[#131a2e]"
-            />
-
-            {/* Live Preview Box */}
-            <div
-              className={`rounded-[10px] px-3.5 py-3 text-xs font-semibold ${
-                updateCalc.problem
-                  ? 'bg-rose-50 text-[#a3122f]'
-                  : 'bg-[#f0f2f5] text-[#131a2e]'
-              }`}
-            >
-              {updateCalc.preview}
-            </div>
-
-            <button
-              type="button"
-              disabled={!updateCalc.valid || savingUpdate}
-              onClick={confirmStockUpdate}
-              className="min-h-[48px] rounded-[10px] bg-[#2f776f] text-sm font-bold text-white hover:bg-[#245e57] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {savingUpdate
-                ? 'Saving…'
-                : updateMode === 'add'
-                  ? 'Add to stock'
-                  : updateMode === 'use'
-                    ? updateCalc.isExpired
-                      ? 'Write off expired stock'
-                      : 'Confirm take out'
-                    : 'Save count'}
-            </button>
-
-            <div className="flex gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const current = activeItem;
-                  setActiveItem(null);
-                  openAddDrawer({
-                    name: current.fullName,
-                    unit: current.unit,
-                    cat: current.cat,
-                    perCard: String(current.perCard),
-                    perBox: String(current.perBox),
-                    reorder: String(current.reorder),
-                  });
-                }}
-                className="min-h-[44px] flex-1 rounded-[10px] border border-[#8a93a6] bg-white text-xs font-semibold text-[#131a2e] hover:bg-slate-50"
-              >
-                Receive new batch
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveItem(null)}
-                className="min-h-[44px] flex-1 rounded-[10px] border border-[#8a93a6] bg-white text-xs font-semibold text-[#131a2e] hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-            </div>
+              </>
+            )}
           </div>
         </div>
       )}
