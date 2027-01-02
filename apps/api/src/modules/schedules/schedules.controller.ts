@@ -67,7 +67,7 @@ class CreateScheduleDto {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(0)
   maxPatients?: number;
 
   @IsOptional()
@@ -108,7 +108,7 @@ class UpdateScheduleDto {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(0)
   maxPatients?: number;
 
   @IsOptional()

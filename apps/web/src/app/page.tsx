@@ -957,9 +957,11 @@ export default function PatientBookingHome() {
                             {isToday ? 'Today, ' : ''}
                             {formatDayShort(sIso)} · {formatTimeShort(s.expectedStartTime)}
                           </div>
-                          <div className="mt-0.5 text-[14px] font-medium text-[#166534]">
-                            {remaining} of {s.maxPatients} places left
-                          </div>
+                          {s.maxPatients > 0 && (
+                            <div className="mt-0.5 text-[14px] font-medium text-[#166534]">
+                              {remaining} of {s.maxPatients} places left
+                            </div>
+                          )}
                         </div>
 
                         <div className="text-right">
@@ -1086,9 +1088,11 @@ export default function PatientBookingHome() {
                           {Number(s.doctor.defaultClinicFee).toLocaleString()}
                         </div>
                       </div>
-                      <div className="text-right text-[14px] font-semibold text-[#166534]">
-                        {remaining} of {s.maxPatients} places left
-                      </div>
+                      {s.maxPatients > 0 && (
+                        <div className="text-right text-[14px] font-semibold text-[#166534]">
+                          {remaining} of {s.maxPatients} places left
+                        </div>
+                      )}
                     </div>
 
                     <button

@@ -66,7 +66,7 @@ class CreateSessionDto {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(0)
   maxPatients?: number;
 
   @IsOptional()
@@ -110,7 +110,7 @@ class UpdateSessionStatusDto {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(0)
   maxPatients?: number;
 
   @IsOptional()

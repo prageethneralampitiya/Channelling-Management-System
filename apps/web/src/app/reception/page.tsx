@@ -193,6 +193,11 @@ function ReceptionPortalContent() {
   const [editStartTime, setEditStartTime] = useState('17:00');
   const [editEndTime, setEditEndTime] = useState('20:00');
 
+  // Inline max booking limit editor (works on both Reception Desk & 7-Day Doctors)
+  const [editingMaxSessionId, setEditingMaxSessionId] = useState<string | null>(null);
+  const [editMaxValue, setEditMaxValue] = useState('');
+  const [savingMax, setSavingMax] = useState(false);
+
   // Mobile app workspace tab (only affects < lg screens; desktop shows all 3 columns)
   const [mobileDeskTab, setMobileDeskTab] = useState<'queue' | 'book' | 'stock'>('queue');
 
@@ -722,7 +727,7 @@ function ReceptionPortalContent() {
             expectedStartTime: t.start,
             sessionEndTime: t.end,
             avgConsultationMins: doctor.avgConsultationMins || 5,
-            maxPatients: Number(maxPatients) || 30,
+            maxPatients: maxPatients.trim() === '' ? 0 : Math.max(0, Number(maxPatients) || 0),
             onlinePaymentPolicy: sessionPaymentPolicy,
           }),
         });
@@ -770,7 +775,7 @@ function ReceptionPortalContent() {
           expectedStartTime: t.start,
           sessionEndTime: t.end,
           avgConsultationMins: doctor.avgConsultationMins || 5,
-          maxPatients: Number(maxPatients) || 30,
+          maxPatients: maxPatients.trim() === '' ? 0 : Math.max(0, Number(maxPatients) || 0),
           onlinePaymentPolicy: sessionPaymentPolicy,
         }),
       });
@@ -846,7 +851,7 @@ function ReceptionPortalContent() {
           expectedStartTime: new Date(`${dateStr}T${start}:00`).toISOString(),
           sessionEndTime: new Date(`${dateStr}T${end}:00`).toISOString(),
           avgConsultationMins: doctor.avgConsultationMins || 5,
-          maxPatients: Number(maxPatients) || 30,
+          maxPatients: maxPatients.trim() === '' ? 0 : Math.max(0, Number(maxPatients) || 0),
           onlinePaymentPolicy: sessionPaymentPolicy,
         }),
       });
@@ -904,6 +909,37 @@ function ReceptionPortalContent() {
       setError(err.message || 'Failed to update session');
     } finally {
       setBusySlotKey(null);
+    }
+  }
+
+  async function saveSessionMaxLimit(targetSessionId: string, rawVal: string) {
+    const trimmed = rawVal.trim();
+    const parsed = trimmed === '' ? 0 : Math.max(0, Math.floor(Number(trimmed)));
+    if (trimmed !== '' && Number.isNaN(parsed)) {
+      setError('Please enter a valid number, or leave empty for no booking limit.');
+      return;
+    }
+    setSavingMax(true);
+    setError('');
+    try {
+      await apiFetch(`/sessions/${targetSessionId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ maxPatients: parsed }),
+      });
+      setEditingMaxSessionId(null);
+      setMessage(
+        parsed === 0
+          ? 'Booking limit removed (unlimited slots — hidden on online booking).'
+          : `Maximum booking limit updated to ${parsed}.`,
+      );
+      await loadDashboard();
+      if (selectedSessionId === targetSessionId) {
+        await loadQueue(targetSessionId);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to update max booking count');
+    } finally {
+      setSavingMax(false);
     }
   }
 
@@ -1754,11 +1790,34 @@ function ReceptionPortalContent() {
                     onClick={() => {
                       setEditStartTime(toTimeInputValue(activeSession.expectedStartTime));
                       setEditEndTime(toTimeInputValue(activeSession.sessionEndTime));
+                      setEditingMaxSessionId(null);
                       setEditingTime((v) => !v);
                     }}
                     className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 font-semibold text-[#334155] hover:bg-[#f8fafc]"
                   >
                     <Pencil className="h-3 w-3" /> Time
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingTime(false);
+                      if (editingMaxSessionId === activeSession.id) {
+                        setEditingMaxSessionId(null);
+                      } else {
+                        setEditingMaxSessionId(activeSession.id);
+                        setEditMaxValue(
+                          activeSession.maxPatients > 0 ? String(activeSession.maxPatients) : '',
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#e2e8f0] bg-white px-2 py-1 font-semibold text-[#334155] hover:bg-[#f8fafc]"
+                    title="Edit maximum booking count (leave empty for no limit)"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    {activeSession.maxPatients > 0
+                      ? `Max: ${activeSession.maxPatients}`
+                      : 'Max: No limit'}
                   </button>
 
                   <button
@@ -1834,6 +1893,52 @@ function ReceptionPortalContent() {
                 </button>
               </form>
             )}
+
+            {/* Inline Active Session Max Count Editor */}
+            {activeSession && editingMaxSessionId === activeSession.id && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveSessionMaxLimit(activeSession.id, editMaxValue);
+                }}
+                className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#bfe3da] bg-[#eefaf7] px-3 py-1.5 text-xs"
+              >
+                <span className="font-semibold text-[#1d5c53]">
+                  Max bookings ({activeSession.doctor?.fullName}):
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={editMaxValue}
+                  onChange={(e) => setEditMaxValue(e.target.value)}
+                  placeholder="No limit"
+                  className="w-24 rounded border border-[#cbd5e1] bg-white px-2 py-0.5 text-xs"
+                />
+                <span className="text-[11px] text-[#64748b]">(Leave empty = no limit)</span>
+                <button
+                  type="submit"
+                  disabled={savingMax}
+                  className="rounded-md bg-[#2f7f73] px-2.5 py-1 font-semibold text-white hover:bg-[#25685e] disabled:opacity-50"
+                >
+                  {savingMax ? 'Saving...' : 'Save'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingMax}
+                  onClick={() => void saveSessionMaxLimit(activeSession.id, '')}
+                  className="rounded-md border border-[#9fd3c9] bg-white px-2 py-1 font-semibold text-[#1d5c53] hover:bg-[#dff4ee]"
+                >
+                  Set No Limit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingMaxSessionId(null)}
+                  className="rounded-md border border-[#cbd5e1] bg-white px-2 py-1 text-[#475569]"
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
           </section>
 
           {/* 3-Column Main Workspace */}
@@ -1853,7 +1958,9 @@ function ReceptionPortalContent() {
                   </h2>
                   {activeSession && (
                     <span className="rounded bg-[#eef1f4] px-1.5 py-0.5 text-[10px] font-semibold text-[#475569]">
-                      {activeSession.bookedCount}/{activeSession.maxPatients}
+                      {activeSession.maxPatients > 0
+                        ? `${activeSession.bookedCount}/${activeSession.maxPatients}`
+                        : `${activeSession.bookedCount} booked`}
                     </span>
                   )}
                 </div>
@@ -2732,14 +2839,18 @@ function ReceptionPortalContent() {
                   />
                 </div>
 
-                <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-2.5 py-1 text-[#475569]">
+                <label
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-2.5 py-1 text-[#475569]"
+                  title="Leave empty for no booking limit"
+                >
                   <span>Max</span>
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     value={maxPatients}
                     onChange={(e) => setMaxPatients(e.target.value)}
-                    className="w-12 rounded border border-[#cbd5e1] bg-white px-1.5 py-0.5 text-center font-semibold text-[#111827]"
+                    placeholder="∞"
+                    className="w-14 rounded border border-[#cbd5e1] bg-white px-1.5 py-0.5 text-center font-semibold text-[#111827]"
                   />
                 </label>
 
@@ -2963,6 +3074,75 @@ function ReceptionPortalContent() {
                         );
                       })}
                     </div>
+
+                    {/* Edit Max Limit for Active Slots on this Date */}
+                    {docSessions.length > 0 && (
+                      <div className="mt-2 space-y-1.5">
+                        {docSessions.map((ds) => {
+                          const isEditingThis = editingMaxSessionId === ds.id;
+                          return (
+                            <div
+                              key={ds.id}
+                              className="rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-2 py-1.5 text-[11px]"
+                            >
+                              {isEditingThis ? (
+                                <form
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    void saveSessionMaxLimit(ds.id, editMaxValue);
+                                  }}
+                                  className="flex flex-wrap items-center gap-1"
+                                >
+                                  <span className="font-semibold text-[#1d5c53]">{ds.label}:</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={editMaxValue}
+                                    onChange={(e) => setEditMaxValue(e.target.value)}
+                                    placeholder="No limit"
+                                    className="w-16 rounded border border-[#cbd5e1] bg-white px-1.5 py-0.5 text-[11px]"
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={savingMax}
+                                    className="rounded bg-[#2f7f73] px-2 py-0.5 font-semibold text-white hover:bg-[#25685e]"
+                                  >
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingMaxSessionId(null)}
+                                    className="rounded border border-[#cbd5e1] bg-white px-1.5 py-0.5 text-[#475569]"
+                                  >
+                                    ×
+                                  </button>
+                                </form>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="truncate font-medium text-[#334155]">
+                                    {ds.label} ({formatSessionTimeRange(ds)})
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingMaxSessionId(ds.id);
+                                      setEditMaxValue(
+                                        ds.maxPatients > 0 ? String(ds.maxPatients) : '',
+                                      );
+                                    }}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded border border-[#cbd5e1] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#1d5c53] hover:bg-[#eefaf7]"
+                                    title="Edit max booking limit (leave empty for unlimited)"
+                                  >
+                                    <Pencil className="h-2.5 w-2.5" />
+                                    {ds.maxPatients > 0 ? `Max ${ds.maxPatients}` : 'No limit'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {/* Active Custom Sessions (if any) */}
                     {customSessions.length > 0 && (

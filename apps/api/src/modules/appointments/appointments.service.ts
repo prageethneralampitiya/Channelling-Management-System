@@ -88,10 +88,11 @@ export class AppointmentsService {
         }
 
         // 2. Atomic slot reservation + sequential per-doctor-session queue number (1, 2, 3...)
+        // maxPatients === 0 means unlimited (no booking limit)
         const reserved = await tx.doctorSession.updateMany({
           where: {
             id: session.id,
-            bookedCount: { lt: session.maxPatients },
+            ...(session.maxPatients > 0 ? { bookedCount: { lt: session.maxPatients } } : {}),
           },
           data: {
             bookedCount: { increment: 1 },
