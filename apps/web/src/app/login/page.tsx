@@ -47,6 +47,17 @@ export default function LoginPage() {
 
   useEffect(() => {
     try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('reason') === 'idle') {
+        setInfo(
+          'You were automatically signed out after 30 minutes of inactivity to protect patient privacy.',
+        );
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
       const cached = window.localStorage.getItem('cms_site_branding_v1');
       if (cached) {
         setBranding(JSON.parse(cached));

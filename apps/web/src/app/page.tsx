@@ -1006,6 +1006,12 @@ export default function PatientBookingHome() {
             </aside>
           </div>
         )}
+
+        <footer className="mt-8 border-t border-[#e2e8f0] pt-4 text-center text-xs text-[#64748b]">
+          <Link href="/privacy" className="underline underline-offset-2 hover:text-[#0f766e]">
+            Patient Privacy Notice (Sri Lanka PDPA)
+          </Link>
+        </footer>
       </main>
 
       {/* ================================================================= */}
@@ -1154,6 +1160,12 @@ export default function PatientBookingHome() {
 
         {/* Screen 4: Track my booking */}
         {mobileScreen === 'track' && renderTrackView()}
+
+        <div className="pt-2 text-center text-xs text-[#64748b]">
+          <Link href="/privacy" className="underline underline-offset-2 hover:text-[#0f766e]">
+            Patient Privacy Notice (PDPA)
+          </Link>
+        </div>
       </main>
 
       {/* ===== MOBILE BOTTOM NAVIGATION BAR (< lg) ===== */}

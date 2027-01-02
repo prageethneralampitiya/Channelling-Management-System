@@ -149,6 +149,24 @@ export class PatientsController {
       },
     });
     if (!patient) throw new NotFoundException('Patient not found');
+
+    this.prisma.auditLog
+      .create({
+        data: {
+          tenantId,
+          actorId: user.userId,
+          action: 'PATIENT_VIEWED',
+          entityType: 'Patient',
+          entityId: patient.id,
+          ipAddress: getRequestIp(),
+          afterData: {
+            patientCode: patient.patientCode,
+            source: 'PATIENTS_DIRECTORY',
+          },
+        },
+      })
+      .catch(() => {});
+
     return patient;
   }
 

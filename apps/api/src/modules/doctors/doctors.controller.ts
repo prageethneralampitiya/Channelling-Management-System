@@ -669,6 +669,23 @@ export class DoctorsController {
       take: 25,
     });
 
+    this.prisma.auditLog
+      .create({
+        data: {
+          tenantId,
+          actorId: user.userId,
+          action: 'PATIENT_VIEWED',
+          entityType: 'Patient',
+          entityId: patientId,
+          ipAddress: getRequestIp(),
+          afterData: {
+            doctorId,
+            source: 'DOCTOR_PATIENT_HISTORY',
+          },
+        },
+      })
+      .catch(() => {});
+
     return {
       totalVisits: appointments.length,
       visits: appointments.map((a) => ({

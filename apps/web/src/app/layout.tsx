@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { SiteBrandingLoader } from '@/components/SiteBrandingLoader';
+import { IdleSessionGuard } from '@/components/IdleSessionGuard';
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
@@ -96,6 +97,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-screen overflow-x-hidden antialiased">
         <SiteBrandingLoader />
+        <IdleSessionGuard />
         {children}
       </body>
     </html>
